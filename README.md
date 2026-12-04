@@ -430,6 +430,26 @@ chance = 0
 
 没写的项保持默认值；拼错的键会被忽略，值域非法则直接报错。
 
+### 用子命令修改
+
+不想手写 TOML 时，可以用 `gowork config`（经 `work` 调用时 `config` 会被当成项目名，
+需要直接运行 `gowork`）：
+
+```sh
+gowork config                          # 列出所有配置项与当前有效值
+gowork config get indent               # 查看一项
+gowork config set indent 4             # 修改一项
+gowork config set quotes '["保持简单。", "先跑起来。"]'
+gowork config unset indent             # 删除这一项，恢复默认值
+gowork config unset --all              # 删除全部配置（会再次确认）
+gowork config unset --all -y           # 跳过确认，直接删除
+gowork config path                     # 配置文件位置
+```
+
+首次创建配置文件时会生成带注释的完整模板；之后 `set` / `unset` 会按固定结构整份重写，
+注释不会保留。`unset --all` 会删除整个配置文件（不可撤销），默认在终端里要求确认；
+`-f` / `--force` 与 `-y` / `--yes` 可以跳过确认。配置被删空时文件也会自动删除。
+
 ## 用法
 
 ### 命令一览

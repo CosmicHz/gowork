@@ -375,9 +375,9 @@ func InvokeByShell(args []string) bool {
 	return false
 }
 
-// runSubcommand 处理用户参数里的旁路子命令（init / complete）。
-// 经 shell 函数调用时忽略所有子命令；输出经 Console 并带上各自的来源标识，
-// 便于 transform 区分。
+// runSubcommand 处理用户参数里的旁路子命令。
+// 经 shell 函数调用时忽略所有子命令；
+// 输出经 Console 并带上各自的来源标识，便于 transform 区分。
 func runSubcommand(args []string, con *console.Console) (bool, error) {
 	if len(args) < 2 {
 		return false, nil
@@ -396,7 +396,7 @@ func runSubcommand(args []string, con *console.Console) (bool, error) {
 		return false, nil
 	}
 	// 子命令前后都可能写了选项（i == 0 / i+1 == len(rest) 时是空切片），
-	// 统一交给 parseOptions 校验，项目选择器一律报错。
+	// 统一交给 parseOptions 校验，项目选择器一律报错；config 的取值有例外。
 	leading, err := parseOptions(rest[:i])
 	if err != nil {
 		return true, err
@@ -408,12 +408,16 @@ func runSubcommand(args []string, con *console.Console) (bool, error) {
 	if err := rejectSelectors("前", leading); err != nil {
 		return true, err
 	}
-	trailing, err := parseOptions(rest[i+1:])
-	if err != nil {
-		return true, err
-	}
-	if err := rejectSelectors("后", trailing); err != nil {
-		return true, err
+	// config 的取值可能是 -1 这类长得像索引的写法，不能当选项解析；
+	// 其余子命令仍检查子命令之后的选项，拦住 `init sh --recent 2`。
+	if rest[i] != "config" {
+		trailing, err := parseOptions(rest[i+1:])
+		if err != nil {
+			return true, err
+		}
+		if err := rejectSelectors("后", trailing); err != nil {
+			return true, err
+		}
 	}
 	switch rest[i] {
 	case "init":
@@ -424,6 +428,8 @@ func runSubcommand(args []string, con *console.Console) (bool, error) {
 		return true, completeSubcommand(rest[i+1:], con.Writer(console.SourceRaw))
 	case "prepare":
 		return true, prepareSubcommand(rest[i+1:], con)
+	case "config":
+		return true, configSubcommand(rest[i+1:], con)
 	}
 	return false, nil
 }
@@ -457,7 +463,8 @@ func prepareSubcommand(args []string, con *console.Console) error {
 }
 
 // findSubcommand 返回子命令在用户参数里的位置；没有则返回 -1。
-// 跳过选项及其取值，`--` 之后不看；只有第一个位置参数是 init / complete / prepare 才算，
+// 跳过选项及其取值，`--` 之后不看；只有第一个位置参数是
+// init / complete / prepare / config 才算找到，
 // 所以 `gowork -n init sh` 可用，而 `gowork my-app init` 不会当成子命令。
 func findSubcommand(fs *pflag.FlagSet, args []string) int {
 	for i := 0; i < len(args); i++ {
@@ -466,7 +473,8 @@ func findSubcommand(fs *pflag.FlagSet, args []string) int {
 			return -1
 		}
 		if !isFlagToken(arg) {
-			if arg == "init" || arg == "complete" || arg == "prepare" {
+			switch arg {
+			case "init", "complete", "prepare", "config":
 				return i
 			}
 			return -1
@@ -504,12 +512,12 @@ func rejectSelectors(position string, o Options) error {
 	return fmt.Errorf("子命令%s不能指定项目，多写了：%s", position, joinWords(selectors))
 }
 
-// Main 是命令行的完整流程：init / complete 子命令、索引校验、解析与执行。
+// Main 是命令行的完整流程：子命令、索引校验、解析与执行。
 func Main(args []string) {
 	// 所有控制台输出都走这个闸门；构造时同时开启 Windows 的 ANSI 解析与 UTF-8 代码页。
 	con := console.New()
 
-	// init / complete 都是只读旁路，不解析项目参数。
+	// init / complete / config 都是只读旁路，不解析项目参数。
 	// shell 函数会注入内部参数与 shell 标记，所以 `work init` / `work complete`
 	// 里的名字仍是项目名，不会走到这里。
 	if handled, err := runSubcommand(args, con); handled {

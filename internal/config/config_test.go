@@ -155,6 +155,7 @@ func TestLoadValidation(t *testing.T) {
 		{"彩虹频率为负", "[rainbow]\nfreq = -1", "rainbow.freq=-1"},
 		{"彩虹扩散为 0", "[rainbow]\nspread = 0", "rainbow.spread=0"},
 		{"彩虹行距为负", "[rainbow]\nphase_step = -0.5", "rainbow.phase_step=-0.5"},
+		{"非有限数", "[disk]\nwarn_gb = nan", "有限数字"},
 		{"空格言", `quotes = ["ok", "  "]`, "quotes[1]"},
 	}
 	for _, c := range cases {

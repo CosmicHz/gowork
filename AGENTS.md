@@ -25,7 +25,7 @@
    `-Project` / `-IndentSize` / `-Workspace`，其余参数原样透传。
 2. `cmd/gowork/main.go`：只调用 `cli.Main(os.Args)`。
 3. `cli.Main`：`console.New()`（绑定 stdout/stderr 并开启 VT）→ `runSubcommand` 找
-   `init` / `complete` / `prepare` 并直接返回 → `config.Load()` →
+   `init` / `complete` / `prepare` / `config` 并直接返回 → `config.Load()` →
    `parseWith`（内部先 `checkIndexArgs`，再 `pflag.Parse`）。
 4. `cli.Run`：`cfg.ResolveWorkspace` → `render.New(opts, con)` → `project.List` →
    若参数像仓库地址则 `clone.Project(..., con)` 并重扫项目，否则 `project.Resolve`。
@@ -36,7 +36,7 @@
 
 注意：生成的函数把 `--cwd-file` 与 `--__i-am-a-shell-function` 放在用户参数之前。
 `runSubcommand` 看到标记就直接放弃所有子命令，所以 `work init` / `work complete` /
-`work prepare` 是**项目名**。
+`work prepare` / `work config` 是**项目名**。
 直接运行时选项可以写在子命令前面（如 `gowork -n init sh`），但子命令前后都不能指定项目：
 `--project` / `--recent` / `-N` 会直接报错，不会静默丢掉。子命令必须是第一个位置参数，
 所以 `gowork my-app init` 不会当成子命令，`gowork --project init` 里的 init 只是项目名。
@@ -46,7 +46,7 @@
 ```text
 cmd/gowork/            入口，只把 os.Args 交给 internal/cli
 internal/
-  cli/                 参数解析、索引短选项校验（checkIndexArgs）、编排（Main / Run）、init / complete / prepare 子命令
+  cli/                 参数解析、索引短选项校验（checkIndexArgs）、编排（Main / Run）、init / complete / prepare / config 子命令
   config/              工作区优先级、配置文件、缓存目录；平台相关的提示文案
   console/             控制台唯一出口：stdout/stderr、ANSI 颜色与调色板、清屏、窗口标题、失败退出
   project/             List、Resolve、IndexPattern、prefixMatches、GitInfo
@@ -141,6 +141,28 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
 彩虹频率与行距 ≥0、彩虹扩散 >0、格言非空），错误信息带实际值并使用 TOML 写法。
 未知键静默忽略；TOML 语法错误与越界值会报错，不静默使用部分配置。
 `cli.parseWith` 以配置为默认，`--indent` / `--no-color` 覆盖。
+
+`gowork config` 是配置的写入口（`internal/config/edit.go` + `template.go` +
+`internal/cli/config.go`）：`list`（默认）/ `get` / `set` / `unset` / `unset --all` /
+`path` / `help`。键名直接复用 TOML 写法（`indent`、`disk.warn_gb` 等），类型由 keySpecs
+决定，`quotes` 只收 TOML 数组字面量。
+写入统一走 `map` 整份重写，不保留注释：`set` / `unset` 读原文件（`readMap` 不校验，
+所以能修正已有的非法值）→ 改 map → 编码 → 用**同一份字节**解码并按 `Config.Validate`
+校验 → 原子写入。校验对象与实际写出的内容一致，不会出现「校验通过但写出的文件读不回来」；
+文件里其它非法项仍会拦住写入（`set` 只能修正在改的那一项）。
+首次创建文件时改用 `template.go` 的 `renderTemplate` 输出**带注释的完整默认配置**
+（值仍然先经过同一套编码 / 校验）；之后任何 `set` / `unset` 都会重写成无注释的紧凑形式，
+所以 README 明确要求用户不要手改配置。
+`unset --all` 删除整个配置文件且不解析内容（写坏时也能恢复），默认要求二次确认：
+先检查 `os.Stdin` 是终端，再从 stdin 读一行，只有 `y` / `yes`（大小写与首尾空白无关）才算
+同意，空输入、EOF 与其它内容都按拒绝处理；非终端环境直接报错（退出 1），避免脚本误删。
+显式加 `-f` / `--force` 或 `-y` / `--yes` 时跳过终端检查与确认，直接删除。
+参数由 `unsetConfig` 手写解析，开关可写在 `--all` 前后；跳过开关只对 `--all` 有效。
+`Config.Validate` 拒绝 NaN / ±Inf，否则比较全部落空，还会写出读不回来的 TOML。
+写盘走临时文件 + rename；整份文件被删空（所有键都 `unset`）时删除文件。
+写盘失败包 `ErrWrite`，CLI 据此退出 1，其余错误退出 2。
+`config` 的取值可能长得像索引（如负数），所以 `runSubcommand` 不对它做子命令后的
+选项解析，避免误报「不能指定项目」。
 
 ### 项目扫描与匹配
 
@@ -404,6 +426,13 @@ go test ./...
   shell 注入内部参数后 `complete` / `init` / `prepare` 按项目名处理。
 - `internal/cli/prepare_test.go`：`prepare` 带多余参数报错；缓存充足时走完
   `runSubcommand` 分发并输出「仍然可用」（缓存目录用环境变量指到临时目录）。
+- `internal/config/edit_test.go` + `internal/cli/config_test.go`：`set` 的类型解析、
+  保留其它键与未知键、首次创建写出带注释模板、`set` 整份重写不保留手写注释、
+  越界与未知键报错、修掉已有的非法值、`unset` 清空表并在文件删空时删文件、
+  `unset --all` 删除文件 / 缺文件无操作 / 坏文件可恢复、`Entries` 显示默认值；
+  CLI 侧钉住 set/get/list/path/unset 的输出、参数错误、`unset --all` 在非终端环境被拒
+  与 `confirmed` 的判定，以及负数值不会被当成项目选择器。
+  配置目录用 `APPDATA` / `XDG_CONFIG_HOME` / `HOME` 指到临时目录。
 - `internal/holiday/cache_test.go`：`TestCachedHolidayMargin` 钉住 7 天边界，
   `TestCachedHolidayRejectsBrokenCache` 覆盖版本不符 / JSON 损坏 / 全部过期；
   `TestPrepareReusesUsableCache` 用会报错的 Transport 证明缓存充足时不联网，
@@ -467,11 +496,11 @@ go test ./...
    解析阶段的 `project.Resolve` 仍按索引优先，因此工作区里真有同名目录时只提示、
    不改变行为；`./-1` 是精确写法，直接二进制或 POSIX shell 也可以用 `-- -1`
    （PowerShell 会丢掉 `--`，pwsh 用 `./-1`）。
-8. **子命令只在直接运行时生效**（`init`、`complete`、`prepare`），且必须是第一个位置参数。
+8. **子命令只在直接运行时生效**（`init`、`complete`、`prepare`、`config`），且必须是第一个位置参数。
    shell 函数注入 `--__i-am-a-shell-function`，`runSubcommand` 看到标记就直接
    放弃所有子命令。子命令前可以写普通选项（如 `-n`），但 `--project` / `--recent` / `-N`
    无论写在子命令前后都会报错，而不是被丢掉；`work init` / `work complete` /
-   `work prepare` 里的名字是项目名。
+   `work prepare` / `work config` 里的名字是项目名。
 9. **PowerShell 输出管线会吞 ANSI**。必须用 `Start-Process -NoNewWindow` 让子进程直接写主机；
    也因此 `$x = work` 捕获不到仪表盘（这是预期行为）。
 10. **沙箱内跑测试会假失败**。凡是起 `git` 子进程或依赖临时目录权限的用例，都要在沙箱外执行。

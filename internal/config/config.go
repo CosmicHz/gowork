@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -167,29 +168,51 @@ func Load() (Config, error) {
 
 // load 从指定路径读取配置，以便测试不碰真实用户目录。
 func load(path string) (Config, error) {
+	c, _, err := loadWithFile(path)
+	return c, err
+}
+
+// loadWithFile 同时返回文件里写了什么，供 config 子命令判断哪些项需要保留。
+// 文件不存在时返回默认配置与空结构。
+func loadWithFile(path string) (Config, fileConfig, error) {
 	c := DefaultConfig()
 
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return c, nil
+		return c, fileConfig{}, nil
 	}
 	if err != nil {
-		return Config{}, fmt.Errorf("读取配置文件 %s：%w", path, err)
+		return Config{}, fileConfig{}, fmt.Errorf("读取配置文件 %s：%w", path, err)
 	}
 
 	var f fileConfig
 	if err := toml.Unmarshal(raw, &f); err != nil {
-		return Config{}, fmt.Errorf("解析配置文件 %s：%w", path, err)
+		return Config{}, fileConfig{}, fmt.Errorf("解析配置文件 %s：%w", path, err)
 	}
 	f.apply(&c)
 	if err := c.Validate(); err != nil {
-		return Config{}, fmt.Errorf("配置文件 %s：%w", path, err)
+		return Config{}, fileConfig{}, fmt.Errorf("配置文件 %s：%w", path, err)
 	}
-	return c, nil
+	return c, f, nil
 }
 
 // Validate 检查配置里的数值范围，避免把明显的笔误带进运行期。
 func (c Config) Validate() error {
+	// NaN / ±Inf 能骗过下面所有比较，还会写出非法的 TOML 字面量，先单独拦下。
+	for _, f := range []struct {
+		name  string
+		value float64
+	}{
+		{"disk.warn_gb", c.DiskWarnGB},
+		{"rainbow.chance", c.RainbowChance},
+		{"rainbow.freq", c.RainbowFreq},
+		{"rainbow.spread", c.RainbowSpread},
+		{"rainbow.phase_step", c.RainbowPhaseStep},
+	} {
+		if math.IsNaN(f.value) || math.IsInf(f.value, 0) {
+			return fmt.Errorf("%s=%v 必须是有限数字", f.name, f.value)
+		}
+	}
 	if c.Indent < MinIndent {
 		return fmt.Errorf("indent=%d 小于最小值 %d", c.Indent, MinIndent)
 	}
