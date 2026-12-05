@@ -518,6 +518,11 @@ func rejectSelectors(position string, o Options) error {
 
 // Main 是命令行的完整流程：子命令、索引校验、解析与执行。
 func Main(args []string) {
+	if len(args) == 2 && args[1] == holiday.WarmupArg {
+		_, _, _ = holiday.Prepare(time.Now())
+		return
+	}
+
 	// 所有控制台输出都走这个闸门；构造时同时开启 Windows 的 ANSI 解析与 UTF-8 代码页。
 	con := console.New()
 
@@ -566,6 +571,10 @@ func Main(args []string) {
 	}
 	if err := Run(o, cfg, con); err != nil {
 		con.Fail(err, 1)
+		return
+	}
+	if o.Config.ShowHoliday {
+		holiday.Warmup(time.Now())
 	}
 }
 

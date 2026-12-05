@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -145,6 +147,47 @@ func TestCachedHolidayRejectsBrokenCache(t *testing.T) {
 			t.Error("全部过期的缓存应当被丢弃")
 		}
 	})
+}
+
+func TestNextDoesNotFetchOnColdCache(t *testing.T) {
+	isolateCache(t)
+	old := http.DefaultTransport
+	http.DefaultTransport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+		t.Error("交互查询不应请求网络")
+		return nil, io.EOF
+	})
+	t.Cleanup(func() { http.DefaultTransport = old })
+	if h := Next(time.Now()); h.Known || h.Name == "" {
+		t.Errorf("冷缓存显示 = %+v", h)
+	}
+}
+
+func TestWarmupSchedulesOnlyOnceUntilRetry(t *testing.T) {
+	isolateCache(t)
+	now := time.Now()
+	writeTestCache(t, cacheVersion, []cachedHolidayEvent{{Date: now.AddDate(0, 0, 30).Format(time.DateOnly), Name: "远期节日", Type: "festival"}})
+	var starts atomic.Int32
+	start := func() { starts.Add(1) }
+	scheduleWarmup(now, start)
+	if starts.Load() != 0 {
+		t.Fatal("充足的缓存不应启动预热")
+	}
+	writeTestCache(t, cacheVersion, []cachedHolidayEvent{{Date: now.Format(time.DateOnly), Name: "近期节日", Type: "festival"}})
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Go(func() { scheduleWarmup(now, start) })
+	}
+	wg.Wait()
+	if starts.Load() != 1 {
+		t.Fatalf("并发预热启动 %d 次，想要 1", starts.Load())
+	}
+	if h := Next(now); !h.Known || h.Name != "近期节日" {
+		t.Errorf("快过期的缓存仍应显示：%+v", h)
+	}
+	scheduleWarmup(now.Add(time.Hour), start)
+	if starts.Load() != 2 {
+		t.Errorf("冷却期后应重试，启动总数 = %d", starts.Load())
+	}
 }
 
 func TestPrepareReusesUsableCache(t *testing.T) {

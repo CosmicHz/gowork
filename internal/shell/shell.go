@@ -258,7 +258,9 @@ function global:work {
 
         # Start-Process lets gowork.exe own the console directly, bypassing the
         # PowerShell output pipeline; otherwise $PSStyle.OutputRendering strips ANSI.
-        $proc = Microsoft.PowerShell.Management\Start-Process -FilePath $exe -ArgumentList $argumentLine -NoNewWindow -Wait -PassThru
+        $proc = Microsoft.PowerShell.Management\Start-Process -FilePath $exe -ArgumentList $argumentLine -NoNewWindow -PassThru
+        # -Wait can wait for descendants too (including the holiday worker).
+        $proc.WaitForExit()
         $global:LASTEXITCODE = $proc.ExitCode
 
         if ($proc.ExitCode -eq 0) {
