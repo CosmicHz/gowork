@@ -197,8 +197,20 @@ block_has_hook() {
     ' "$1"
 }
 
-# rewrite_last_block 只改最后一个配置命令：替换其中的 PATH / hook 行，
-# 没有 hook 行时补上；前面的配置命令与文件其它内容不动。
+# last_block_path 返回最后一个完整配置块中的 PATH 行，不扫描用户行或旧块。
+last_block_path() {
+    awk -v begin="$marker_begin" -v end="$marker_end" '
+        index($0, begin) == 1 { in_block = 1; path = ""; next }
+        index($0, end) == 1 { if (in_block) last_path = path; in_block = 0; next }
+        in_block && /^[[:blank:]]*(export PATH=|fish_add_path[[:blank:]])/ {
+            path = $0; sub(/\r$/, "", path)
+        }
+        END { print last_path }
+    ' "$1"
+}
+
+# rewrite_last_block 只改最后一个配置块，第三个参数可要求补 PATH，
+# 第四个参数 keep-hook 用于只更新 PATH（不改变用户选择的 hook）。
 rewrite_last_block() {
     rewrite_rc=$1
     rewrite_kind=$2
@@ -206,8 +218,9 @@ rewrite_last_block() {
     rewrite_hook=$(hook_line_for_kind "$rewrite_kind") || return 1
     rewrite_last=$(block_count "$rewrite_rc") || return 1
     upgrade_tmp=$(mktemp) || return 1
-    if ! awk -v begin="$marker_begin" -v end="$marker_end" \
-        -v path="$rewrite_path" -v hook="$rewrite_hook" -v last="$rewrite_last" '
+    if ! GOWORK_REWRITE_PATH="$rewrite_path" awk -v begin="$marker_begin" -v end="$marker_end" \
+        -v hook="$rewrite_hook" -v last="$rewrite_last" -v add_path="${3:-0}" -v hook_mode="${4:-replace}" '
+        BEGIN { path = ENVIRON["GOWORK_REWRITE_PATH"] }
         { line = $0 }
         index(line, begin) == 1 {
             block++
@@ -216,9 +229,9 @@ rewrite_last_block() {
             next
         }
         index(line, end) == 1 {
-            if (in_block && block == last && !hook_done) {
-                print hook
-                hook_done = 1
+            if (in_block && block == last) {
+                if (!path_done && add_path) print path
+                if (!hook_done && hook_mode != "keep-hook") print hook
             }
             in_block = 0
             print
@@ -226,11 +239,15 @@ rewrite_last_block() {
         }
         in_block {
             if (block == last) {
-                if (index(line, "export PATH=") > 0 || index(line, "fish_add_path") > 0) {
+                if (line ~ /^[[:blank:]]*(export PATH=|fish_add_path[[:blank:]])/) {
                     if (!path_done) { print path; path_done = 1 }
                     next
                 }
-                if (line ~ /gowork init (fish|zsh|sh)/) {
+                if (!path_done && add_path && line ~ /gowork init (fish|zsh|sh)/) {
+                    print path
+                    path_done = 1
+                }
+                if (hook_mode != "keep-hook" && line ~ /gowork init (fish|zsh|sh)/) {
                     if (!hook_done) { print hook; hook_done = 1 }
                     next
                 }
@@ -352,16 +369,31 @@ setup_env() {
             fi
         fi
 
+        managed_path=$(last_block_path "$rc")
+        add_path=0
+        if [ -z "$managed_path" ] && ! dir_in_path && ! grep -Fq -e "$bin_dir" "$rc"; then
+            add_path=1
+        fi
+
         if [ -n "$current" ] && [ "$current" != "$expected" ]; then
             if confirm_action "检测到 $rc 里的${target_label}是 init $current，当前 shell 需要 init $expected；是否换掉？"; then
-                if rewrite_last_block "$rc" "$expected"; then
+                if rewrite_last_block "$rc" "$expected" "$add_path"; then
                     restart_needed=1
                     printf '\n已把 %s 里的%s从 init %s 换成 init %s。\n' "$rc" "$target_label" "$current" "$expected"
                 else
-                    printf '\n无法更新 %s，请手动把%s改成 init %s。\n' "$rc" "$target_label" "$expected"
+                    printf '\n无法更新 %s，请手动把%s改成 init %s 并检查 PATH。\n' "$rc" "$target_label" "$expected"
                 fi
+                return
+            fi
+            printf '\n保留 %s 里的%s（init %s）；要匹配当前 shell 请手动改成 init %s。\n' "$rc" "$target_label" "$current" "$expected"
+        fi
+
+        if [ "$add_path" -eq 1 ] || { [ -n "$managed_path" ] && [ "$managed_path" != "$(path_line_for_kind "$expected")" ]; }; then
+            if rewrite_last_block "$rc" "$expected" "$add_path" keep-hook; then
+                restart_needed=1
+                printf '\n已更新 %s 里的 gowork PATH。\n' "$rc"
             else
-                printf '\n保留 %s 里的%s（init %s）；要匹配当前 shell 请手动改成 init %s。\n' "$rc" "$target_label" "$current" "$expected"
+                printf '\n无法更新 %s，请手动检查 PATH。\n' "$rc"
             fi
             return
         fi
