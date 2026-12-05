@@ -29,6 +29,16 @@ func testFlagSet(t *testing.T, cfg config.Config) *pflag.FlagSet {
 	return fs
 }
 
+func TestParseRedactsRepositoryInProjectErrors(t *testing.T) {
+	const raw = "https://fixture-user:fixture-pass@example.invalid/org/repo.git?fixture-query#fixture-fragment"
+	for _, args := range [][]string{{"other", raw}, {raw, "-1"}} {
+		_, err := parseForTest(t, args, config.DefaultConfig())
+		if err == nil || strings.Contains(err.Error(), "fixture-") || !strings.Contains(err.Error(), "https://example.invalid/org/repo.git") {
+			t.Errorf("错误未正确脱敏：%v", err)
+		}
+	}
+}
+
 func TestParseUsesConfigDefaults(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.Indent = 5

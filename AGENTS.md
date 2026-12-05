@@ -129,7 +129,8 @@ transform 照常执行；它不替代任何已有语义来源，也应尽量少�
 `~/Library/Application Support/gowork`、Linux/WSL `~/.config/gowork`）；
 缓存（`holiday-cache.json`）在 `os.UserCacheDir()/gowork`（Windows `%LOCALAPPDATA%\gowork`、
 macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
-三者都没有时报错，不猜默认路径。
+三者都没有时报错，不猜默认路径。`config set workspace` 在写入时将非空相对路径按设置时的
+当前目录固化为绝对路径；不改空值，也不影响临时 `-w` 或环境变量。
 
 `config.toml` 分两层：顶层 `workspace` / `indent` / `no_color` / `clear_screen` / `quotes`，
 其余按仪表盘的行分表——`[disk]`（`show` / `warn_gb`）、`[git].show`、`[holiday].show`、
@@ -227,11 +228,14 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
 - `clone.IsURL` 与 git 的识别范围对齐：`http/https/ssh/git/ftp/ftps`、`git+ssh://`、
   `ssh+git://`、`file://`，以及 `[user@]host:path` 的 scp 形式；单字母主机
   （`C:\x`、`C:/x`）按盘符处理，不算地址；裸域名不算地址。
-- `clone.repoName`：去掉结尾 `/` 与 `.git`，scp 形式先按最后一个冒号切出路径，再取最后一段。
+- `clone.repoName`：URL 只从原始路径段推断（保留 Unicode 与百分号拼写，不取主机或
+  query/fragment）；scp 用第一个冒号分隔，保持远端路径的字面含义；去掉结尾 `/` 与 `.git`。
 - `clone.validRepoName` 拒绝空、`.`、`..` 与 `/\:*?"<>|`，避免写出工作区。
 - 目标目录已存在则直接进入（幂等），不提示、不重复克隆。
 - 需要克隆时先清屏，打印地址与目标（`Renderer.CloneNotice`），再 `git clone` 直连
   stdin/stdout/stderr，让进度条、SSH 与凭据提示正常工作；失败报 `克隆失败：<地址>`，退出码 1。
+  `clone.DisplayURL` 给 gowork 自建提示与项目冲突错误脱敏（包括 URL userinfo、query、fragment
+  与 scp 登录名）；git 则收到原值，其原始输出不受 gowork 过滤。
 
 ### 仪表盘
 
@@ -273,15 +277,15 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
   所以假期第 3 天看到的也是完整天数。这也是一直要缓存 `nearby.previous` 的原因。
 - 缓存：`holiday-cache.json`，结构 `{version: 4, events: [{date, name, type}]}`。
   存的是整理后的事件列表，不是接口原文；读取时用同一套挑选逻辑重新算。
-  只有全部事件都过去（挑不出结果）才重新请求；请求失败不写缓存。
-- 读取拆成 `loadCache`（保留具体错误）与 `cachedHoliday(now, margin)`：
-  `readCache` = `cachedHoliday(now, 0)`，普通启动只要还有未来事件就复用；
-  `usableCache` = `cachedHoliday(now, prepareMargin)`，最晚事件距今不足 7 天才算
-  「快用完」。`writeCache` 返回错误：`Next` 忽略，`Prepare` 上报。
-- `prepare` 是只读旁路：缓存剩余覆盖期够就只打印「缓存仍然可用」，快用完或缓存
-  不可用时才请求接口并写盘；抓取/写盘失败退出 1，参数错误（带多余参数）退出 2。
-- 调用预算：正常一次运行最多一次 HTTP 请求（超时 5s），其余时间走缓存；`prepare`
-  在缓存充足时不发请求。
+  `writeCache` 先写同目录临时文件再替换，避免并发读到半份 JSON；请求失败不写缓存。
+- `Next` 只调用 `readCache`，只要还能挑出今天或未来的节日就显示，否则显示暂无缓存。
+  `usableCache` 看最晚事件，覆盖期不超过 7 天时需要刷新。
+- `cli.Main` 成功执行跳转后、且启用节日行时调用 `holiday.Warmup`。需要刷新时，用文件锁记录最近一次自动刷新时间：
+  非阻塞地锁定 `holiday-warmup.stamp`，写入尝试时间后关闭句柄，自动尝试间隔
+  15 分钟（启动失败或进程中断也受限）。一次性进程脱离终端、stdin/stdout/stderr 接空设备，
+  通过精确内部参数进入 `Prepare`；父进程不等网络。Linux/macOS 用新 session，Windows 用 detached process。
+- 显式 `prepare` 不受自动冷却限制：缓存覆盖期充足就只打印「缓存仍然可用」，否则请求接口
+  （5 秒超时）并写盘；抓取/写盘失败退出 1，参数错误退出 2。
 - 图标按名称关键字匹配（元旦🎉、春节🧧、清明🌿、劳动🔧、端午🐉、中秋🥮、国庆🇨🇳 等），
   未命中用 📅。
 - 已知限制：新一年放假安排公布前，接口只有公历/农历节日，没有法定放假数据；
@@ -317,9 +321,10 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
   第一个原生 token（如 `--no-color`）绑给第一个位置参数。代价是失去参数元数据、补全与
   `Get-Help`，`[int]` 类型转换移到 gowork，`-Project -IndentSize` 会把后者当值，且 PowerShell
   会在进入函数前丢掉 `--`。这些属于取舍，不要为了“像原生函数”再改回 `param` 块。
-  用 `Start-Process -NoNewWindow -Wait -PassThru` 让子进程直接接管控制台，
+  用 `Start-Process -NoNewWindow -PassThru` 让子进程直接接管控制台，
+  再用 `WaitForExit()` 只等直接子进程（`-Wait` 可能连后台预热后代一起等），
   绕开 PowerShell 输出管线，ANSI 颜色不会被 `$PSStyle.OutputRendering` 抹掉；
-  参数逐个人工加引号后再拼命令行；从 `--cwd-file` 读取目标并 `Set-Location`；
+  参数逐个按 Windows argv 规则编码：引号前与结尾的反斜杠成对扩展；从 `--cwd-file` 读取目标并 `Set-Location`；
   找不到二进制时 `Write-Error` 并把 `$LASTEXITCODE` 设为 127。
   模板（含注释与提示语）必须保持纯 ASCII，原因见坑 1。
 - 二进制查找：`GOWORK_BIN` 优先，否则 PATH 上的 `gowork`。
@@ -347,12 +352,12 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
   `~/.bash_profile`）、fish `${XDG_CONFIG_HOME:-~/.config}/fish/config.fish`、sh/dash `~/.profile`；
   写入的 hook 分别是 `init zsh` / `init sh` / `init fish`。zsh 用 `init zsh` 才有补全。
   识别不了就只打印手动步骤。写入的配置命令以 `# >>> gowork installer >>>` 标记；已有标记时
-  不重复追加，只检查这些配置命令里的 hook 是否匹配当前 shell。目录已在 `$PATH` 或 rc 里出现时不重复
-  追加；写入前 `mkdir -p` 父目录。
+  不重复追加配置块；换安装目录会更新最后一个管理块的 PATH，即使 hook 无需升级。
+  缺少管理 PATH 且新目录不在 `$PATH` / rc 中时，才补 PATH；写入前 `mkdir -p` 父目录。
   配置命令里的 hook 与当前 shell 不匹配时（如 zsh 里还是 `init sh`），会询问是否换成匹配
   的形式（默认换，从 `/dev/tty` 读输入；打不开终端按默认换）。替换只发生在这些配置命令内，
   文件其它内容不动。
-  有多个配置命令时，默认不去重，只改最后一个（只有最后一个 hook 生效）。先问是否去重
+  有多个配置命令时，默认不去重，只改最后一个。先问是否去重
   （默认不去重，只删前面的，不动最后一个），再单独问是否把最后一个换成匹配当前 shell（默认换）；两步独立。
 - 升级配置命令：`hook_kind_for_shell` / `block_hook_kind`（最后一个配置命令的类型）/
   `block_count` / `block_has_path` / `block_has_hook` / `confirm_action`（默认同意）/
@@ -419,6 +424,8 @@ go test ./...
     `_comps[work] == _gowork`；没装 zsh 就 skip。
   - PowerShell 检查写临时文件（UTF-8 带 BOM），**不能走 stdin**（见坑 1）。
   - `TestCheckPowerShellDetectsError` 用坏脚本确认检查不是空转。
+  - `TestPowerShellAcceptsNativeArgs` 在 Windows PowerShell 5.1 与 pwsh 中用 Go 测试二进制捕获真实
+    argv，覆盖尾部反斜杠、空参数和内嵌引号（不是借用 cmd.exe 解析）。
 - `internal/cli/complete_test.go`：`writeProjectNames` 的输出顺序（最近修改在前）、
   隐藏目录/文件跳过、工作区不存在时无输出；`completeSubcommand` 的用法错误与
   环境变量指定工作区后的成功路径；`TestRunSubcommand` 钉住子命令前的普通选项可用、

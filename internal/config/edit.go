@@ -137,6 +137,13 @@ func setAt(path, key, raw string) error {
 	if err != nil {
 		return err
 	}
+	// 持久工作区固定在设置时的目录；临时 -w 不走这里。
+	if spec.key == "workspace" && raw != "" && !filepath.IsAbs(raw) {
+		raw, err = filepath.Abs(raw)
+		if err != nil {
+			return fmt.Errorf("无法解析工作区路径：%w", err)
+		}
+	}
 	value, err := parseValue(spec, raw)
 	if err != nil {
 		return err

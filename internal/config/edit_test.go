@@ -31,15 +31,44 @@ func TestSetCreatesCommentedFile(t *testing.T) {
 	}
 }
 
+func TestSetWorkspaceAnchorsRelativePath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), configFileName)
+	caller := t.TempDir()
+	t.Chdir(caller)
+	t.Setenv(workspaceEnv, "")
+	if err := setAt(path, "workspace", filepath.Join("work spaces", "code")); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	c, err := load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := c.ResolveWorkspace(""); err != nil || got != filepath.Join(caller, "work spaces", "code") {
+		t.Errorf("持久工作区 = %q, %v；应相对于 %q", got, err, caller)
+	}
+	if got, err := c.ResolveWorkspace("relative"); err != nil || got != "relative" {
+		t.Errorf("临时工作区 = %q, %v；应保持相对", got, err)
+	}
+	if err := setAt(path, "workspace", ""); err != nil {
+		t.Fatal(err)
+	}
+	c, err = load(path)
+	if err != nil || c.Workspace != "" {
+		t.Errorf("清空后的工作区 = %q, %v", c.Workspace, err)
+	}
+}
+
 func TestSetParsesEachType(t *testing.T) {
 	path := filepath.Join(t.TempDir(), configFileName)
+	workspace := filepath.Join(t.TempDir(), "Projects")
 	sets := [][2]string{
 		{"no_color", "true"},
 		{"disk.show", "false"},
 		{"disk.warn_gb", "5.5"},
 		{"recent.limit", "6"},
 		{"rainbow.chance", "0.5"},
-		{"workspace", `C:\Projects`},
+		{"workspace", workspace},
 		{"quotes", `["甲", "乙"]`},
 	}
 	for _, s := range sets {
@@ -67,7 +96,7 @@ func TestSetParsesEachType(t *testing.T) {
 	if c.RainbowChance != 0.5 {
 		t.Errorf("rainbow.chance = %v", c.RainbowChance)
 	}
-	if got, want := c.Workspace, `C:\Projects`; got != want {
+	if got, want := c.Workspace, workspace; got != want {
 		t.Errorf("workspace = %q, 想要 %q（反斜杠应原样保留）", got, want)
 	}
 	if got, want := strings.Join(c.Quotes, "/"), "甲/乙"; got != want {

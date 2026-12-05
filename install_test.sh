@@ -204,4 +204,52 @@ else
     [ "$(cat "$bashrc")" = "$before" ] || fail "bash 匹配时不该改动"
 fi
 
+# Test reinstall with a changed absolute path. Override only tty decisions so this
+# runs with or without a controlling terminal and never edits the real rc.
+(
+    confirm_action_no() { [ "$dedupe" = yes ]; }
+    confirm_action() { fail "same hook should not prompt"; }
+    detect_rc() { printf '%s\n' "$test_rc"; }
+    for kind in sh zsh fish; do
+        SHELL="/bin/$kind"
+        test_rc="$tmp/reinstall-$kind"
+        old_dir='/old/install bin'
+        new_dir='/new/install bin'
+        bin_dir=$old_dir
+        mkblock "$tmp/old-block" "$kind"
+        for dedupe in no yes; do
+            bin_dir=$old_dir
+            cat "$tmp/old-block" "$tmp/old-block" >"$test_rc"
+            printf '%s\n' '# user PATH and hook stay unchanged' "# $old_dir" >>"$test_rc"
+            bin_dir=$new_dir
+            setup_env >/dev/null
+            [ "$restart_needed" = 1 ] || fail "$kind: changed PATH should ask for restart"
+            grep -Fq "$(path_line_for_kind "$kind")" "$test_rc" || fail "$kind: new PATH missing"
+            [ "$(block_hook_kind "$test_rc")" = "$kind" ] || fail "$kind: hook changed"
+            grep -Fxq "# $old_dir" "$test_rc" || fail "$kind: user config changed"
+            case $dedupe in
+                no) [ "$(block_count "$test_rc")" = 2 ] || fail "$kind: removed a block without consent" ;;
+                yes) [ "$(block_count "$test_rc")" = 1 ] || fail "$kind: did not dedupe" ;;
+            esac
+            bin_dir=$old_dir
+            hits=$(grep -Fxc "$(path_line_for_kind "$kind")" "$test_rc" || :)
+            case $dedupe in
+                no) [ "$hits" = 1 ] || fail "$kind: should preserve only the first old PATH" ;;
+                yes) [ "$hits" = 0 ] || fail "$kind: old PATH remains" ;;
+            esac
+            bin_dir=$new_dir
+            before=$(cat "$test_rc")
+            setup_env >/dev/null
+            [ "$restart_needed" = 0 ] || fail "$kind: repeated reinstall changed PATH"
+            [ "$(cat "$test_rc")" = "$before" ] || fail "$kind: repeated reinstall was not idempotent"
+        done
+    done
+    SHELL=/bin/sh
+    test_rc="$tmp/reinstall-hook-only"
+    bin_dir='/new/install bin'
+    mkblock "$test_rc" sh 0
+    setup_env >/dev/null
+    grep -Fq 'export PATH="/new/install bin:$PATH"' "$test_rc" || fail 'hook-only block did not add now-required PATH'
+)
+
 echo "PASS"

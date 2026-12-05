@@ -3,6 +3,7 @@ package clone
 
 import (
 	"fmt"
+	"net/url"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -30,6 +31,10 @@ func IsURL(arg string) bool {
 	if scpLikePattern.MatchString(arg) && !windowsDrivePath(arg) {
 		return true
 	}
+	return hasURLScheme(arg)
+}
+
+func hasURLScheme(arg string) bool {
 	lower := strings.ToLower(arg)
 	for _, scheme := range urlSchemes {
 		if strings.HasPrefix(lower, scheme) {
@@ -49,21 +54,55 @@ func windowsDrivePath(s string) bool {
 	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
-// repoName 取地址里最后一段路径，去掉 .git 后缀，作为本地目录名。
-func repoName(rawURL string) string {
-	s := strings.TrimRight(strings.TrimSpace(rawURL), "/")
-	s = strings.TrimSuffix(s, ".git")
-
-	// scp 形式的主机与路径用冒号分隔，不能当路径切
-	if !strings.Contains(s, "://") {
-		if i := strings.LastIndex(s, ":"); i >= 0 {
-			s = s[i+1:]
+// DisplayURL 返回可放进 gowork 自建消息的地址。scp 的冒号之后是字面路径，
+// 不是 URL 的 query/fragment，不改写；冒号之前的登录名则不显示。
+func DisplayURL(raw string) string {
+	if hasURLScheme(raw) {
+		u, err := url.Parse(raw)
+		if err != nil {
+			return "（无效的仓库地址）" // Parse 的错误包含原地址，不可输出。
+		}
+		u.User = nil
+		u.RawQuery, u.Fragment, u.RawFragment = "", "", ""
+		u.ForceQuery = false
+		return u.String()
+	}
+	if scpLikePattern.MatchString(raw) && !windowsDrivePath(raw) {
+		host, path, _ := strings.Cut(raw, ":")
+		if i := strings.LastIndexByte(host, '@'); i >= 0 {
+			return host[i+1:] + ":" + path
 		}
 	}
-	if i := strings.LastIndex(s, "/"); i >= 0 {
-		s = s[i+1:]
+	return raw
+}
+
+// repoName 只从仓库路径推断目录名，不把 URL 的主机、凭据或 query/fragment 当路径。
+func repoName(raw string) string {
+	s := strings.TrimSpace(raw)
+	if hasURLScheme(s) {
+		if _, err := url.Parse(s); err != nil {
+			return ""
+		}
+		// 保留原始路径的中文和百分号编码；不要把 %2F 当成分隔符。
+		_, authorityAndPath, _ := strings.Cut(s, "://")
+		if end := strings.IndexAny(authorityAndPath, "?#"); end >= 0 {
+			authorityAndPath = authorityAndPath[:end]
+		}
+		if start := strings.IndexByte(authorityAndPath, '/'); start >= 0 {
+			return repoLeaf(authorityAndPath[start:])
+		}
+		return ""
 	}
-	return s
+	// scp 只有第一个冒号分隔主机与路径；后面的冒号属于路径。
+	if _, path, ok := strings.Cut(s, ":"); ok {
+		s = path
+	}
+	return repoLeaf(s)
+}
+
+func repoLeaf(s string) string {
+	s = strings.TrimRight(s, "/")
+	return strings.TrimSuffix(s[strings.LastIndexByte(s, '/')+1:], ".git")
 }
 
 // validRepoName 挡住 . / .. / 路径分隔符等会跑出工作区的名字。
@@ -82,26 +121,28 @@ func Project(workspace, rawURL string, r *render.Renderer, con *console.Console)
 		return "", fmt.Errorf("目录不存在：%s", workspace)
 	}
 
+	display := DisplayURL(rawURL)
 	name := repoName(rawURL)
 	if !validRepoName(name) {
-		return "", fmt.Errorf("无法从地址推断仓库名：%s", rawURL)
+		return "", fmt.Errorf("无法从地址推断仓库名：%s", display)
 	}
 
 	dest := filepath.Join(workspace, name)
 	if project.IsDir(dest) {
 		return dest, nil
 	}
-	if _, err := exec.LookPath("git"); err != nil {
-		return "", fmt.Errorf("未找到 git，无法克隆 %s", rawURL)
+	git, err := exec.LookPath("git")
+	if err != nil {
+		return "", fmt.Errorf("未找到 git，无法克隆 %s", display)
 	}
 
-	r.CloneNotice(rawURL, dest)
+	r.CloneNotice(display, dest)
 
 	// 让 git 直接占用当前控制台，进度条和凭据提示都能正常工作。
-	cmd := exec.Command("git", "clone", rawURL, dest)
+	cmd := exec.Command(git, "clone", rawURL, dest)
 	con.Attach(cmd)
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("克隆失败：%s", rawURL)
+		return "", fmt.Errorf("克隆失败：%s", display)
 	}
 	return dest, nil
 }

@@ -71,22 +71,12 @@ type cachedHolidayEvent struct {
 	Type string `json:"type"` // rest（法定放假）或 festival（公历/农历节日）
 }
 
-// Next 返回下一个放假日或节日：先从缓存里的节日记录中挑，全部过期后才请求接口。
-// 查询失败不写缓存，下次运行仍会重试。
+// Next 只读缓存：交互渲染不等待网络。缓存刷新由调用方通过 Warmup 启动。
 func Next(now time.Time) Holiday {
 	if h, ok := readCache(now); ok {
 		return h
 	}
-	resp, err := fetch(now)
-	if err != nil {
-		return Holiday{Name: "数据获取失败", Icon: "⚠️"}
-	}
-	h, err := parseHoliday(resp, now)
-	if err != nil {
-		return Holiday{Name: "数据获取失败", Icon: "⚠️"}
-	}
-	_ = writeCache(resp)
-	return h
+	return Holiday{Name: "暂无缓存，稍后再看", Icon: "📅"}
 }
 
 // Prepare 检查缓存：剩余覆盖期还够就直接复用，快用完或不可用时请求接口。
@@ -386,7 +376,17 @@ func writeCache(r holidayResponse) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, raw, 0o644)
+	// Readers in another process must not observe a half-written JSON file.
+	f, err := os.CreateTemp(filepath.Dir(path), ".holiday-*.json")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, writeErr := f.Write(raw)
+	if err := errors.Join(writeErr, f.Close()); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
 }
 
 func cachePath() (string, error) {
