@@ -2,6 +2,8 @@ package shell
 
 import (
 	"bytes"
+	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,17 +13,24 @@ import (
 	"testing"
 )
 
-// TestPowerShellAcceptsNativeArgs 把生成的函数放进 pwsh，用一个会逐行记录
-// 命令行参数的假 gowork.cmd，逐项验证 PowerShell 写法与原生参数的对应关系：
-// 原生长选项/短选项/项目名/索引原样透传，Windows 写法翻译成对应的原生参数。
-// 只在 Windows + pwsh 下运行。
+// 用 Go 测试二进制记录实际 argv，覆盖 Windows PowerShell / pwsh。
 func TestPowerShellAcceptsNativeArgs(t *testing.T) {
 	if runtime.GOOS != "windows" {
-		t.Skip("PowerShell 参数行为只在 Windows 下验证")
+		t.Skip("PowerShell Windows argv 行为只在 Windows 下验证")
 	}
-	if _, err := exec.LookPath("pwsh"); err != nil {
-		t.Skip("未安装 pwsh")
+	for _, shell := range []string{"pwsh", "powershell"} {
+		t.Run(shell, func(t *testing.T) {
+			exe, err := exec.LookPath(shell)
+			if err != nil {
+				t.Skipf("未安装 %s", shell)
+			}
+			checkPowerShellNativeArgs(t, exe)
+		})
 	}
+}
+
+func checkPowerShellNativeArgs(t *testing.T, shellExe string) {
+	t.Helper()
 
 	script, ok := template("powershell")
 	if !ok {
@@ -64,22 +73,14 @@ func TestPowerShellAcceptsNativeArgs(t *testing.T) {
 		{"Windows 工作区缩写", []string{"-Work", `C:\code`}, []string{"--workspace", `C:\code`}},
 		{"带空格项目", []string{"-Project", "my app"}, []string{"--project", "my app"}},
 		{"带空格工作区", []string{`-Workspace=C:\my code`}, []string{`--workspace=C:\my code`}},
+		{"根目录", []string{"-Workspace", `C:\`, "-n"}, []string{"--workspace", `C:\`, "-n"}},
+		{"UNC 与多个尾部反斜杠", []string{`-w=\\server\share name\\`}, []string{`-w=\\server\share name\\`}},
+		{"空参数与内嵌引号", []string{"-p", "", `a\"b`, `x\\"y`, "last"}, []string{"-p", "", `a\"b`, `x\\"y`, "last"}},
 	}
 
 	dir := t.TempDir()
-	argvFile := filepath.Join(dir, "argv.txt")
-	fake := filepath.Join(dir, "gowork.cmd")
-	// 每行记录一个参数：%~1 去掉外层引号，shift 逐个前移，便于断言含空格的参数。
-	content := "@echo off\r\n" +
-		">>\"" + argvFile + "\" echo CALL\r\n" +
-		":loop\r\n" +
-		"if \"%~1\"==\"\" goto done\r\n" +
-		">>\"" + argvFile + "\" echo %~1\r\n" +
-		"shift\r\n" +
-		"goto loop\r\n" +
-		":done\r\n" +
-		"exit /b 0\r\n"
-	if err := os.WriteFile(fake, []byte(content), 0o644); err != nil {
+	fake, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -88,7 +89,8 @@ func TestPowerShellAcceptsNativeArgs(t *testing.T) {
 	runner.WriteString("\n$env:GOWORK_BIN = '")
 	runner.WriteString(strings.ReplaceAll(fake, "'", "''"))
 	runner.WriteString("'\n")
-	for _, c := range cases {
+	for i, c := range cases {
+		fmt.Fprintf(&runner, "$env:GOWORK_TEST_CAPTURE_ARGS = %s\n", psQuote(filepath.Join(dir, fmt.Sprint(i))))
 		runner.WriteString("work")
 		for _, arg := range c.args {
 			runner.WriteString(" ")
@@ -101,21 +103,20 @@ func TestPowerShellAcceptsNativeArgs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if out, err := exec.Command("pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-File", path).CombinedOutput(); err != nil {
+	if out, err := exec.Command(shellExe, "-NoLogo", "-NoProfile", "-NonInteractive", "-File", path).CombinedOutput(); err != nil {
 		t.Fatalf("执行 work 失败：%v\n%s", err, out)
 	}
 
-	raw, err := os.ReadFile(argvFile)
-	if err != nil {
-		t.Fatalf("假 gowork 没有收到参数：%v", err)
-	}
-	calls := splitCalls(string(raw))
-	if len(calls) != len(cases) {
-		t.Fatalf("记录了 %d 次调用，想要 %d 次：\n%s", len(calls), len(cases), raw)
-	}
-
 	for i, c := range cases {
-		got := calls[i]
+		raw, err := os.ReadFile(filepath.Join(dir, fmt.Sprint(i)))
+		if err != nil {
+			t.Errorf("%s：假 gowork 没有收到参数：%v", c.name, err)
+			continue
+		}
+		var got []string
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
 		// 前两个参数由 work 函数注入：--cwd-file=<临时文件> 与 shell 标记。
 		// 不能按前缀跳过，因为用户也可能自己传 --cwd-file。
 		if len(got) < 2 || !strings.HasPrefix(got[0], "--cwd-file=") ||
@@ -133,27 +134,6 @@ func TestPowerShellAcceptsNativeArgs(t *testing.T) {
 // psQuote 把字符串包成 PowerShell 单引号字面量。
 func psQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
-}
-
-// splitCalls 按假 gowork 写下的 CALL 标记拆分每次调用的参数。
-func splitCalls(raw string) [][]string {
-	var calls [][]string
-	lines := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
-	for _, line := range lines {
-		line = strings.TrimSuffix(line, "\r")
-		switch line {
-		case "CALL":
-			calls = append(calls, nil)
-		case "":
-			// 忽略文件末尾换行产生的空行。
-		default:
-			if len(calls) == 0 {
-				calls = append(calls, nil)
-			}
-			calls[len(calls)-1] = append(calls[len(calls)-1], line)
-		}
-	}
-	return calls
 }
 
 func TestInit(t *testing.T) {
