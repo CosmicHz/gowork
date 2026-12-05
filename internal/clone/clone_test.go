@@ -1,6 +1,17 @@
 package clone
 
-import "testing"
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"gowork/internal/console"
+	"gowork/internal/render"
+)
 
 func TestIsURL(t *testing.T) {
 	yes := []string{
@@ -63,6 +74,48 @@ func TestRepoName(t *testing.T) {
 		if got := repoName(in); got != want {
 			t.Errorf("repoName(%q) = %q, 想要 %q", in, got, want)
 		}
+	}
+}
+
+func TestProjectKeepsCredentialsOutOfOwnOutput(t *testing.T) {
+	const raw = "https://fixture-user:fixture-pass@example.invalid/org/repo.git?key=fixture-query/part#fixture-fragment"
+	const safe = "https://example.invalid/org/repo.git"
+	var out bytes.Buffer
+	con := console.NewWith(&out, &out, false, false)
+	r := render.New(render.DefaultOptions(), con)
+	ws := t.TempDir()
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	_, err := Project(ws, raw, r, con)
+	if err == nil || err.Error() != "未找到 git，无法克隆 "+safe {
+		t.Errorf("无 git 的错误 = %v", err)
+	}
+	_, err = Project(ws, "https://fixture-user:fixture-pass@example.invalid?fixture-query#fixture-fragment", r, con)
+	if err == nil || err.Error() != "无法从地址推断仓库名：https://example.invalid" {
+		t.Errorf("URL 没有路径时的错误 = %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		return // 下面的本地 git 替身需要 /bin/sh。
+	}
+	capture := filepath.Join(t.TempDir(), "git-argv")
+	t.Setenv("CAPTURE_ARGV", capture)
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" >\"$CAPTURE_ARGV\"\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = Project(ws, raw, r, con)
+	if err == nil || err.Error() != "克隆失败："+safe {
+		t.Errorf("克隆失败错误 = %v", err)
+	}
+	dest := filepath.Join(ws, "repo")
+	if text := out.String(); !strings.Contains(text, safe) || !strings.Contains(text, dest) || strings.Contains(text, "fixture-") {
+		t.Errorf("克隆提示 = %q", text)
+	}
+	argv, err := os.ReadFile(capture)
+	if err != nil || string(argv) != "clone\n"+raw+"\n"+dest+"\n" {
+		t.Errorf("git argv = %q, %v", argv, err)
 	}
 }
 

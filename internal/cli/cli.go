@@ -263,7 +263,7 @@ func optionUsed(names []string, used map[string]bool) bool {
 func projectSelectors(positional string, used map[string]bool, index [maxIndexShorthand + 1]bool) ([]string, int) {
 	var selectors []string
 	if positional != "" {
-		selectors = append(selectors, "项目名 "+positional)
+		selectors = append(selectors, "项目名 "+clone.DisplayURL(positional))
 	}
 	if used["project"] {
 		selectors = append(selectors, "--project")
@@ -320,7 +320,11 @@ func parseWith(fs *pflag.FlagSet, args []string, cfg config.Config) (Options, er
 
 	// 同一方式写了两次：用户指定了多个项目。
 	if rest := fs.Args(); len(rest) > 1 {
-		return o, fmt.Errorf("只能指定一个项目，多写了：%s", joinWords(rest[1:]))
+		extra := make([]string, 0, len(rest)-1)
+		for _, arg := range rest[1:] {
+			extra = append(extra, clone.DisplayURL(arg))
+		}
+		return o, fmt.Errorf("只能指定一个项目，多写了：%s", joinWords(extra))
 	}
 
 	// 用多种方式指定了项目
