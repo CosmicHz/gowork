@@ -69,6 +69,8 @@ func TestRepoName(t *testing.T) {
 		"git+ssh://host/owner/repo.git":              "repo",
 		"file:///tmp/repo.git":                       "repo",
 		"https://host/a/b/c.git":                     "c",
+		"https://host/org/中文.git?token=fixture/part": "中文",
+		"https://host/org/one%2Ftwo.git":             "one%2Ftwo",
 	}
 	for in, want := range cases {
 		if got := repoName(in); got != want {
