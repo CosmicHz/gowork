@@ -80,11 +80,18 @@ func DisplayURL(raw string) string {
 func repoName(raw string) string {
 	s := strings.TrimSpace(raw)
 	if hasURLScheme(s) {
-		u, err := url.Parse(s)
-		if err != nil {
+		if _, err := url.Parse(s); err != nil {
 			return ""
 		}
-		return repoLeaf(u.EscapedPath())
+		// 保留原始路径的中文和百分号编码；不要把 %2F 当成分隔符。
+		_, authorityAndPath, _ := strings.Cut(s, "://")
+		if end := strings.IndexAny(authorityAndPath, "?#"); end >= 0 {
+			authorityAndPath = authorityAndPath[:end]
+		}
+		if start := strings.IndexByte(authorityAndPath, '/'); start >= 0 {
+			return repoLeaf(authorityAndPath[start:])
+		}
+		return ""
 	}
 	// scp 只有第一个冒号分隔主机与路径；后面的冒号属于路径。
 	if _, path, ok := strings.Cut(s, ":"); ok {
