@@ -280,8 +280,8 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
   `writeCache` 先写同目录临时文件再替换，避免并发读到半份 JSON；请求失败不写缓存。
 - `Next` 只调用 `readCache`，只要还能挑出今天或未来的节日就显示，否则显示暂无缓存。
   `usableCache` 看最晚事件，覆盖期不超过 7 天时需要刷新。
-- `cli.Main` 成功执行跳转后、且启用节日行时调用 `holiday.Warmup`。需要刷新才争取启动 slot：
-  用非阻塞文件锁短暂保护 `holiday-warmup.stamp`，写入尝试时间后关闭句柄，自动尝试间隔
+- `cli.Main` 成功执行跳转后、且启用节日行时调用 `holiday.Warmup`。需要刷新时，用文件锁记录最近一次自动刷新时间：
+  非阻塞地锁定 `holiday-warmup.stamp`，写入尝试时间后关闭句柄，自动尝试间隔
   15 分钟（启动失败或进程中断也受限）。一次性进程脱离终端、stdin/stdout/stderr 接空设备，
   通过精确内部参数进入 `Prepare`；父进程不等网络。Linux/macOS 用新 session，Windows 用 detached process。
 - 显式 `prepare` 不受自动冷却限制：缓存覆盖期充足就只打印「缓存仍然可用」，否则请求接口
