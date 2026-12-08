@@ -263,7 +263,7 @@ func optionUsed(names []string, used map[string]bool) bool {
 func projectSelectors(positional string, used map[string]bool, index [maxIndexShorthand + 1]bool) ([]string, int) {
 	var selectors []string
 	if positional != "" {
-		selectors = append(selectors, "项目名 "+positional)
+		selectors = append(selectors, "项目名 "+clone.DisplayURL(positional))
 	}
 	if used["project"] {
 		selectors = append(selectors, "--project")
@@ -320,7 +320,11 @@ func parseWith(fs *pflag.FlagSet, args []string, cfg config.Config) (Options, er
 
 	// 同一方式写了两次：用户指定了多个项目。
 	if rest := fs.Args(); len(rest) > 1 {
-		return o, fmt.Errorf("只能指定一个项目，多写了：%s", joinWords(rest[1:]))
+		extra := make([]string, 0, len(rest)-1)
+		for _, arg := range rest[1:] {
+			extra = append(extra, clone.DisplayURL(arg))
+		}
+		return o, fmt.Errorf("只能指定一个项目，多写了：%s", joinWords(extra))
 	}
 
 	// 用多种方式指定了项目
@@ -514,6 +518,11 @@ func rejectSelectors(position string, o Options) error {
 
 // Main 是命令行的完整流程：子命令、索引校验、解析与执行。
 func Main(args []string) {
+	if len(args) == 2 && args[1] == holiday.WarmupArg {
+		_, _, _ = holiday.Prepare(time.Now())
+		return
+	}
+
 	// 所有控制台输出都走这个闸门；构造时同时开启 Windows 的 ANSI 解析与 UTF-8 代码页。
 	con := console.New()
 
@@ -562,6 +571,10 @@ func Main(args []string) {
 	}
 	if err := Run(o, cfg, con); err != nil {
 		con.Fail(err, 1)
+		return
+	}
+	if o.Config.ShowHoliday {
+		holiday.Warmup(time.Now())
 	}
 }
 

@@ -249,12 +249,18 @@ function global:work {
     try {
         $exeArgs = @("--cwd-file=$cwdFile", "--__i-am-a-shell-function") + @(ConvertTo-GoworkArgs $args)
 
-        # Start-Process joins arguments as-is, so each one is quoted here.
-        $argumentLine = ($exeArgs | Microsoft.PowerShell.Core\ForEach-Object { '"' + $_.Replace('"', '\"') + '"' }) -join ' '
+        # Start-Process joins arguments as-is. In a quoted argv element,
+        # double backslashes before a literal quote or the closing quote.
+        $argumentLine = ($exeArgs | Microsoft.PowerShell.Core\ForEach-Object {
+            $escaped = $_ -creplace '(\\*)"', '$1$1\"' -creplace '(\\+)\z', '$1$1'
+            '"' + $escaped + '"'
+        }) -join ' '
 
         # Start-Process lets gowork.exe own the console directly, bypassing the
         # PowerShell output pipeline; otherwise $PSStyle.OutputRendering strips ANSI.
-        $proc = Microsoft.PowerShell.Management\Start-Process -FilePath $exe -ArgumentList $argumentLine -NoNewWindow -Wait -PassThru
+        $proc = Microsoft.PowerShell.Management\Start-Process -FilePath $exe -ArgumentList $argumentLine -NoNewWindow -PassThru
+        # -Wait can wait for descendants too (including the holiday worker).
+        $proc.WaitForExit()
         $global:LASTEXITCODE = $proc.ExitCode
 
         if ($proc.ExitCode -eq 0) {
