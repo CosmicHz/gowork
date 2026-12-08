@@ -4,8 +4,8 @@ set -eu
 
 here=$(CDPATH= cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d) || { echo "FAIL: 无法创建临时目录" >&2; exit 1; }
-cleanup() { rm -rf "$tmp"; }
-trap cleanup EXIT INT TERM
+cleanup_tests() { rm -rf "$tmp"; }
+trap cleanup_tests EXIT INT TERM
 
 fail() { printf 'FAIL: %s\n' "$1" >&2; exit 1; }
 
@@ -26,9 +26,9 @@ SHELL=/bin/bash
 SHELL=/bin/dash
 [ "$(hook_kind_for_shell)" = sh ] || fail "dash 期望类型"
 
-[ "$(path_line_for_kind zsh)" = 'export PATH="/test/bin:$PATH"' ] || fail "zsh PATH 行"
-[ "$(path_line_for_kind sh)" = 'export PATH="/test/bin:$PATH"' ] || fail "sh PATH 行"
-[ "$(path_line_for_kind fish)" = 'fish_add_path "/test/bin"' ] || fail "fish PATH 行"
+[ "$(path_line_for_kind zsh)" = "export PATH='/test/bin':\"\$PATH\"" ] || fail "zsh PATH 行"
+[ "$(path_line_for_kind sh)" = "export PATH='/test/bin':\"\$PATH\"" ] || fail "sh PATH 行"
+[ "$(path_line_for_kind fish)" = 'fish_add_path --path --move -- "/test/bin"' ] || fail "fish PATH 行"
 [ "$(hook_line_for_kind zsh)" = 'eval "$(gowork init zsh)"' ] || fail "zsh hook 行"
 [ "$(hook_line_for_kind sh)" = 'eval "$(gowork init sh)"' ] || fail "sh hook 行"
 [ "$(hook_line_for_kind fish)" = 'gowork init fish | source' ] || fail "fish hook 行"
@@ -84,7 +84,7 @@ block_has_hook "$tmp/no-hook" && fail "no-hook 不该有 hook 行"
 mkblock "$tmp/rewrite" sh
 rewrite_last_block "$tmp/rewrite" zsh || fail "sh → zsh 替换失败"
 [ "$(block_hook_kind "$tmp/rewrite")" = zsh ] || fail "替换后 hook 类型"
-grep -Fq 'export PATH="/test/bin:$PATH"' "$tmp/rewrite" || fail "替换后 PATH 行"
+grep -Fq "export PATH='/test/bin':\"\$PATH\"" "$tmp/rewrite" || fail "替换后 PATH 行"
 grep -Fq 'eval "$(gowork init zsh)"' "$tmp/rewrite" || fail "替换后 zsh hook"
 grep -Fq 'outside gowork init sh' "$tmp/rewrite" || fail "配置命令外被改动"
 
@@ -92,7 +92,7 @@ grep -Fq 'outside gowork init sh' "$tmp/rewrite" || fail "配置命令外被改�
 mkblock "$tmp/to-fish" sh
 rewrite_last_block "$tmp/to-fish" fish || fail "sh → fish 替换失败"
 [ "$(block_hook_kind "$tmp/to-fish")" = fish ] || fail "fish hook 类型"
-grep -Fq 'fish_add_path "/test/bin"' "$tmp/to-fish" || fail "fish PATH 行"
+grep -Fq 'fish_add_path --path --move -- "/test/bin"' "$tmp/to-fish" || fail "fish PATH 行"
 grep -Fq 'gowork init fish | source' "$tmp/to-fish" || fail "fish hook 行"
 grep -Fq 'export PATH=' "$tmp/to-fish" && fail "旧 PATH 行残留"
 
@@ -127,7 +127,7 @@ cat "$tmp/dup-a" "$tmp/dup-b" >"$tmp/dedupe"
 dedupe_blocks "$tmp/dedupe" || fail "去重失败"
 [ "$(block_count "$tmp/dedupe")" = 1 ] || fail "去重后数量"
 [ "$(block_hook_kind "$tmp/dedupe")" = fish ] || fail "去重不该改最后一个的 hook"
-grep -Fq 'fish_add_path "/test/bin"' "$tmp/dedupe" || fail "去重后 PATH"
+grep -Fq 'fish_add_path --path --move -- "/test/bin"' "$tmp/dedupe" || fail "去重后 PATH"
 grep -Fq 'gowork init fish | source' "$tmp/dedupe" || fail "去重后 fish hook"
 grep -Fq 'eval "$(gowork init zsh)"' "$tmp/dedupe" && fail "去重不该改成 zsh"
 [ "$(grep -Fc 'outside gowork init sh' "$tmp/dedupe")" = 2 ] || fail "去重丢了命令外内容"
@@ -144,7 +144,7 @@ grep -Fq 'eval "$(gowork init zsh)"' "$tmp/dedupe" && fail "去重不该改成 z
 rewrite_last_block "$tmp/split" zsh || fail "拆开的配置命令更新失败"
 [ "$(block_count "$tmp/split")" = 2 ] || fail "拆开的配置命令不该去重"
 [ "$(block_hook_kind "$tmp/split")" = zsh ] || fail "拆开的配置命令更新后 hook"
-grep -Fq 'export PATH="/test/bin:$PATH"' "$tmp/split" || fail "前面的 PATH 行被改动"
+grep -Fq "export PATH='/test/bin':\"\$PATH\"" "$tmp/split" || fail "前面的 PATH 行被改动"
 
 # 最后一个没有 hook：只给它补上，前面的配置命令不动
 {
@@ -192,7 +192,7 @@ else
     mkblock "$fish_cfg" sh
     HOME="$home" XDG_CONFIG_HOME="$home/.config" SHELL=/usr/bin/fish setup_env >/dev/null
     [ "$(block_hook_kind "$fish_cfg")" = fish ] || fail "setup_env fish 未升级"
-    grep -Fq 'fish_add_path "/test/bin"' "$fish_cfg" || fail "setup_env fish PATH"
+    grep -Fq 'fish_add_path --path --move -- "/test/bin"' "$fish_cfg" || fail "setup_env fish PATH"
 
     case "$(uname -s)" in
     Darwin) bashrc="$home/.bash_profile" ;;
@@ -249,7 +249,188 @@ fi
     bin_dir='/new/install bin'
     mkblock "$test_rc" sh 0
     setup_env >/dev/null
-    grep -Fq 'export PATH="/new/install bin:$PATH"' "$test_rc" || fail 'hook-only block did not add now-required PATH'
+    grep -Fq "export PATH='/new/install bin':\"\$PATH\"" "$test_rc" || fail 'hook-only block did not add now-required PATH'
 )
+
+# Load generated rc files in the actual shell. The fake's init output is empty;
+# logging its argv and origin proves the hook did not pick another installation.
+make_fake() {
+    mkdir -p "$1"
+    printf '#!/bin/sh\nprintf "%%s:%%s\\n" "%s" "$*" >>"$GOWORK_TEST_CALLS"\n' "$2" >"$1/gowork"
+    chmod +x "$1/gowork"
+}
+
+load_rc() {
+    case "$1" in
+    fish) "${FISH_FOR_TEST:-fish}" --no-config -c 'source "$argv[1]"; command -s gowork' "$test_rc" ;;
+    zsh) zsh -f -c '. "$1"; command -v gowork' zsh "$test_rc" ;;
+    *) "$1" -c '. "$1"; command -v gowork' "$1" "$test_rc" ;;
+    esac
+}
+
+rc_regressions_failed=0
+(
+    SHELL=/bin/sh
+    detect_rc() { printf '%s\n' "$test_rc"; }
+    test_rc="$tmp/false-positive.rc"
+    bin_dir="$tmp/target"
+    make_fake "$bin_dir" target
+    make_fake "$bin_dir-extra" wrong
+    {
+        printf '%s\n' "# $marker_begin" "$marker_begin-not-a-marker"
+        printf '%s\n' '# eval "$(gowork init sh)"' 'msg="gowork init sh"'
+        printf '# export PATH="%s:$PATH"\n' "$bin_dir"
+        printf 'export PATH="%s-extra:$PATH" # %s\n' "$bin_dir" "$bin_dir"
+        printf '%s\n' "$marker_end-not-a-marker"
+    } >"$test_rc"
+    cp "$test_rc" "$tmp/false-positive.before"
+    export GOWORK_TEST_CALLS="$tmp/false-positive.calls"
+    : >"$GOWORK_TEST_CALLS"
+    setup_env >/dev/null
+    [ "$(load_rc sh)" = "$bin_dir/gowork" ] || fail 'comment/substrings hid the installed PATH or hook'
+    [ "$(cat "$GOWORK_TEST_CALLS")" = 'target:init sh' ] || fail 'new hook did not call target'
+    awk -v stop="$marker_begin" '$0 == stop { exit } { print }' "$test_rc" >"$tmp/false-positive.after"
+    printf '\n' >>"$tmp/false-positive.before"
+    cmp -s "$tmp/false-positive.before" "$tmp/false-positive.after" || fail 'user rc was modified'
+) || rc_regressions_failed=1
+
+(
+    SHELL=/bin/sh
+    detect_rc() { printf '%s\n' "$test_rc"; }
+    test_rc="$tmp/managed-comments.rc"
+    bin_dir="$tmp/managed-target"
+    make_fake "$bin_dir" managed
+    export GOWORK_TEST_CALLS="$tmp/managed-comments.calls"
+    {
+        printf '%s\n' "$marker_begin" '# eval "$(gowork init sh)"'
+        printf '# export PATH="%s:$PATH"\n' "$bin_dir"
+        printf '%s\n' 'msg="gowork init fish"' "$marker_end"
+    } >"$test_rc"
+    setup_env >/dev/null
+    [ "$(load_rc sh)" = "$bin_dir/gowork" ] || fail 'comment in managed block hid needed PATH'
+    [ "$(cat "$GOWORK_TEST_CALLS")" = 'managed:init sh' ] || fail 'comment or string in managed block hid needed hook'
+    grep -Fxq '# eval "$(gowork init sh)"' "$test_rc" || fail 'managed comment was rewritten'
+    grep -Fxq 'msg="gowork init fish"' "$test_rc" || fail 'managed user assignment was rewritten'
+) || rc_regressions_failed=1
+
+(
+    detect_rc() { printf '%s\n' "$test_rc"; }
+    for shell in sh bash zsh fish; do
+        if ! command -v "$shell" >/dev/null 2>&1 && { [ "$shell" != fish ] || [ -z "${FISH_FOR_TEST:-}" ]; }; then
+            printf 'SKIP: %s 不可用，跳过实际加载 rc\n' "$shell"
+            continue
+        fi
+        SHELL=/bin/$shell
+        test_rc="$tmp/literal-$shell.rc"
+        export HOME="$tmp/literal-home-$shell"
+        mkdir -p "$HOME"
+        export XDG_CONFIG_HOME="$HOME/config"
+        export GOWORK_TEST_CALLS="$tmp/literal-$shell.calls"
+        export GOWORK_TEST_SIDE_EFFECT="$tmp/expanded-$shell"
+        bin_dir="$tmp/"'literal !not_a_history_event $HOME $(touch "$GOWORK_TEST_SIDE_EFFECT") `touch "$GOWORK_TEST_SIDE_EFFECT"` "quote" '\''apostrophe \\ back\slash'
+        make_fake "$bin_dir" literal
+        for phase in append rewrite repeat manual; do
+            : >"$GOWORK_TEST_CALLS"
+            case "$phase" in
+            append) setup_env >/dev/null ;;
+            rewrite)
+                changed_dir="$bin_dir changed"
+                make_fake "$changed_dir" literal
+                bin_dir=$changed_dir
+                setup_env >/dev/null
+                ;;
+            repeat)
+                cp "$test_rc" "$tmp/literal.before"
+                setup_env >/dev/null
+                [ "$restart_needed" -eq 0 ] && cmp -s "$test_rc" "$tmp/literal.before" || fail "$shell: repeat changed literal-path config"
+                ;;
+            manual) print_manual | awk '/^  / { print }' >"$test_rc" ;;
+            esac
+            [ "$(load_rc "$shell")" = "$bin_dir/gowork" ] || fail "$shell/$phase: rc does not preserve the literal directory"
+            [ ! -f "$GOWORK_TEST_SIDE_EFFECT" ] || fail "$shell/$phase: rc expanded shell syntax in the directory"
+            [ "$(cat "$GOWORK_TEST_CALLS")" = "literal:init $(hook_kind_for_shell)" ] || fail "$shell/$phase: hook did not call the literal path"
+        done
+    done
+) || rc_regressions_failed=1
+
+if command -v fish >/dev/null 2>&1 || [ -n "${FISH_FOR_TEST:-}" ]; then
+    (
+        SHELL=/bin/fish
+        detect_rc() { printf '%s\n' "$test_rc"; }
+        test_rc="$tmp/fish-reorder.rc"
+        export HOME="$tmp/fish-reorder-home" XDG_CONFIG_HOME="$tmp/fish-reorder-config"
+        mkdir -p "$HOME" "$XDG_CONFIG_HOME"
+        export GOWORK_TEST_CALLS="$tmp/fish-reorder.calls"
+        make_fake "$tmp/fish-A" A
+        make_fake "$tmp/fish-B" B
+        # B wins before the rc loads; A and B simulate previously selected dirs.
+        PATH="$tmp/fish-B:$tmp/fish-A:$PATH"
+        export PATH
+        for label in A B A; do
+            bin_dir="$tmp/fish-$label"
+            if [ ! -f "$test_rc" ]; then
+                mkblock "$tmp/initial-fish" fish
+                # Remove only mkblock's synthetic non-shell user line.
+                awk -v begin="$marker_begin" '$0 == begin { in_rc = 1 } in_rc { print }' "$tmp/initial-fish" >"$test_rc"
+            fi
+            setup_env >/dev/null
+            : >"$GOWORK_TEST_CALLS"
+            [ "$(load_rc fish)" = "$bin_dir/gowork" ] || fail "fish A→B→A: $label did not move ahead of previous installs"
+            [ "$(cat "$GOWORK_TEST_CALLS")" = "$label:init fish" ] || fail "fish A→B→A: hook used wrong binary at $label"
+        done
+    ) || rc_regressions_failed=1
+else
+    printf 'SKIP: fish 不可用，跳过去往旧目录的 PATH 顺序测试\n'
+fi
+
+(
+    SHELL=/bin/zsh
+    detect_rc() { printf '%s\n' "$test_rc"; }
+    confirm_action() { fail 'must not request hook replacement for malformed rc'; }
+    confirm_action_no() { fail 'must not request deduplication for malformed rc'; }
+    bin_dir="$tmp/new-truncated-target"
+    test_rc="$tmp/damaged.rc"
+    for damage in tail nested orphan; do
+        {
+            mkblock "$tmp/complete" sh
+            cat "$tmp/complete"
+            printf 'user_between=keep\n'
+            case "$damage" in
+                tail) printf '%s\n' "$marker_begin" '# truncated';;
+                nested) printf '%s\n' "$marker_begin" '# truncated' "$marker_begin" 'eval "$(gowork init sh)"' "$marker_end" ;;
+                orphan) printf '%s\n' "$marker_end" ;;
+            esac
+            printf 'user_tail=keep\n'
+        } >"$test_rc"
+        cp "$test_rc" "$tmp/damaged.before"
+        (setup_env; [ "$restart_needed" -eq 0 ]) >"$tmp/damaged.out" || fail "$damage: setup reported success or prompted"
+        grep -Fq '手动' "$tmp/damaged.out" || fail "$damage: missing manual recovery hint"
+        cmp -s "$test_rc" "$tmp/damaged.before" || fail "$damage: setup changed malformed rc"
+        rewrite_last_block "$test_rc" zsh 1 && fail "$damage: rewrite falsely succeeded"
+        cmp -s "$test_rc" "$tmp/damaged.before" || fail "$damage: rewrite changed malformed rc"
+        dedupe_blocks "$test_rc" && fail "$damage: dedupe accepted malformed rc"
+        cmp -s "$test_rc" "$tmp/damaged.before" || fail "$damage: dedupe changed malformed rc"
+    done
+) || rc_regressions_failed=1
+# Legacy forms still upgrade; even an unterminated user line stays byte-identical.
+(
+    bin_dir=/selected/bin
+    test_rc="$tmp/legacy.rc"
+    {
+        printf '%s\r\n' "$marker_begin" 'fish_add_path "/old/bin"' 'gowork init fish | source' "$marker_end"
+        printf '%s\r\n' '# between the blocks'
+        printf '%s\r\n' "$marker_begin" 'export PATH="/old/bin:$PATH"' 'eval "$(gowork init sh)"' "$marker_end"
+        printf '%s' '# user tail without newline'
+    } >"$test_rc"
+    rewrite_last_block "$test_rc" zsh || fail 'could not update legacy PATH'
+    dedupe_blocks "$test_rc" || fail 'could not dedupe legacy PATH'
+    {
+        printf '%s\r\n' '# between the blocks' "$marker_begin" "export PATH='/selected/bin':\"\$PATH\"" 'eval "$(gowork init zsh)"' "$marker_end"
+        printf '%s' '# user tail without newline'
+    } >"$tmp/legacy.expected"
+    cmp -s "$tmp/legacy.expected" "$test_rc" || fail 'legacy upgrade or dedupe altered user bytes'
+) || rc_regressions_failed=1
+
+[ "$rc_regressions_failed" -eq 0 ] || exit 1
 
 echo "PASS"
