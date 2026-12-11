@@ -189,7 +189,7 @@ func (r *Renderer) Render(target string, projects []project.Project, warnings []
 	}
 
 	if r.showHoliday {
-		r.row("节日", holiday.Line(holiday.Next(now), now))
+		r.printHoliday(now)
 	}
 
 	if r.showRecent {
@@ -306,6 +306,28 @@ func (r *Renderer) printRecent(projects []project.Project) {
 				r.con.Paint(console.DarkGray, fmt.Sprintf("%2d  ", i+1))+
 				name+strings.Repeat(" ", pad)+
 				r.con.Paint(console.DarkGray, p.Mod.Format("01-02 15:04")))
+	}
+}
+
+// printHoliday 输出「节日 / 假期」。最近的节日比下一个放假日更近时显示两行，
+// 否则只显示一行，避免把更远的节日排在假期后面。
+func (r *Renderer) printHoliday(now time.Time) {
+	r.printHolidaySummary(holiday.Summary(now), now)
+}
+
+func (r *Renderer) printHolidaySummary(s holiday.Overview, now time.Time) {
+	switch {
+	case s.Failed:
+		r.row("节日", holiday.Line(holiday.Failed(), now))
+	case s.Festival.Known && (!s.Vacation.Known || s.Festival.Date.Before(s.Vacation.Date)):
+		r.row("节日", holiday.Line(s.Festival, now))
+		if s.Vacation.Known {
+			r.row("假期", holiday.Line(s.Vacation, now))
+		}
+	case s.Vacation.Known:
+		r.row("假期", holiday.Line(s.Vacation, now))
+	default:
+		r.row("节日", holiday.Line(holiday.Failed(), now))
 	}
 }
 

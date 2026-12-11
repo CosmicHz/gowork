@@ -260,32 +260,71 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
 
 ### 节假日
 
-- 数据源：`https://uapis.cn/api/v1/misc/holiday-calendar`，按天查询今天。
-- 请求参数：`date=<今天>`、`holiday_type=all`、`include_nearby=true`、`nearby_limit=30`。
+- 数据源按顺序尝试：新鲜缓存 → 主接口 → `holiday-cn` → 过期缓存 → 本地规则。
+  `loadEvents` 负责整条链，并在展示前合并可信文件与本地预测：
+  - `mergeForDisplay(official, trusted, predicted)`：可信条目只补网络缺口；
+    官方已有同次节日的 `rest` 时跳过可信 `rest`，官方已有任何记录时跳过可信 `festival`；
+    预测只在官方没有 `rest`、可信也没有同次节日记录时加入。
+  - `mergeFallback(file, builtin)`：后备文件覆盖内置规则的同次节日。
+- 同次节日的判断在 `coveredBy`：按节日名（支持「国庆节、中秋节」这类合称）
+  与 40 天窗口匹配。命中的条目整体跳过，避免两份数据日期不一致时多出天数。
+- 本地文件（`local.go`）：
+  - `holidays.toml` 是可信源，始终读取，只补网络缺口；不写入官方缓存。
+    网络完全不可用时，合并结果随 `sourceLocal` 的 1 小时短缓存落盘。
+  - `holidays-fallback.toml` 是后备源，只在两个网络来源都失败时读取。
+  - 条目字段 `date` / `name` / `type` / `days`；`type` 只接受 `festival` 与 `rest`，
+    `festival` 固定单日，`rest` 用 `days` 展开连续日期（缺省 1，最大 60）。
+  - 文件缺失、TOML 损坏或单条非法时忽略，不影响网络数据。
+- 主接口：`https://uapis.cn/api/v1/misc/holiday-calendar`，按天查询今天。
+- 主接口请求参数：`date=<今天>`、`holiday_type=all`、`include_nearby=true`、`nearby_limit=30`。
   **不传 `exclude_past`**：它按服务端真实“今天”过滤，与传入的 `date` 无关。
-- 响应里当天明细在 `days[0]`（`legal_holiday_name` / `legal_holiday_type` /
+- 主接口响应里当天明细在 `days[0]`（`legal_holiday_name` / `legal_holiday_type` /
   `solar_festival` / `lunar_festival`），之后的事件在 `nearby.next`，之前的在
   `nearby.previous`；`holidays` 在日视图下通常为空，不使用。
+- 后备一：`https://fastly.jsdelivr.net/gh/NateScarlet/holiday-cn@master/<年份>.json`。
+  每年一个文件，只含法定节假日；只收 `isOffDay: true` 的日期作为 `rest`，
+  调休上班日（`false`）忽略。年份按国务院文件标题计算，12 月的日期可能落在下一年，
+  所以并发抓取**当前年与下一年**，只要有一个年份成功就算成功（次年文件在排期公布前通常不存在）。
+- 后备二：本地规则（`lunar.go` + `localEvents`）：
+  - 元旦按 1 月 1 日的星期预测：周一 / 周五 / 周六 / 周日与周末连休 3 天不调休；
+    周二借用前一个周日、节前周六补班；周三只放当天；周四借用后一个周六、节后周日补班。
+  - 春节按年初一的星期预测（`springFestivalArrangement`）：周一 9 天（除夕起）、
+    周二 9 天（除夕前一天起）、周三至周五 8 天（除夕起）、周六 9 天（除夕起）、
+    周日 8 天（除夕起）；补班日按规则取节前周六 / 周日与节后周六 / 周日。
+    规则用 2025–2027 的官方安排校准。
+  - 春节日期来自 `lunarYearInfo`（2025–2100 的农历年长度表），只用来算正月初一；
+    超出范围时跳过春节预测。
+  - 劳动节 5/1–5/2、国庆节 10/1–10/3 仍只给固定法定天数，不预测调休。
+  - 预测会同时产出 `rest` 与 `work` 事件；`eventMaps` 忽略 `work`，
+    `restRun` 仍然只数 `rest`，所以 `work` 只影响缓存内容与测试。
 - `collectEvents` 只收 `legal_rest`、`solar_festival`、`lunar_festival`；
   忽略 `legal_workday_adjust`（调休上班）与 `solar_term`（节气）。去重后按日期、类型排序。
-- 挑选：先取今天或之后最近的 `legal_rest`；没有则退回最近的节日（没有放假天数）。
+- 挑选：`Next` 保持“放假日优先”的旧行为；仪表盘改用 `Summary`，分别取最近的
+  `festival` 与最近的 `rest`，由 render 决定显示一行还是「节日 / 假期」两行。
 - 放假天数用 `restRun` 算**整段**长度：从选中日期向前找到假期开头再向后数，
   所以假期第 3 天看到的也是完整天数。这也是一直要缓存 `nearby.previous` 的原因。
-- 缓存：`holiday-cache.json`，结构 `{version: 4, events: [{date, name, type}]}`。
+- 缓存：`holiday-cache.json`，结构 `{version: 5, source, fetched_at, events: [{date, name, type}]}`。
   存的是整理后的事件列表，不是接口原文；读取时用同一套挑选逻辑重新算。
-  只有全部事件都过去（挑不出结果）才重新请求；请求失败不写缓存。
-- 读取拆成 `loadCache`（保留具体错误）与 `cachedHoliday(now, margin)`：
-  `readCache` = `cachedHoliday(now, 0)`，普通启动只要还有未来事件就复用；
-  `usableCache` = `cachedHoliday(now, prepareMargin)`，最晚事件距今不足 7 天才算
-  「快用完」。`writeCache` 返回错误：`Next` 忽略，`Prepare` 上报。
+- 缓存新鲜度按来源区分（`freshCache`）：`primary` 沿用旧行为，只要还有未来事件就一直复用；
+  `holiday-cn` 保留 24 小时，`local` 保留 1 小时。过期后重新尝试主接口。
+  联网全部失败时，`staleCachedEvents` 会先复用过期但仍能挑出未来节日的缓存并刷新
+  `fetched_at`，避免每次启动都等超时；没有可用缓存才走本地规则。
+- 读取拆成 `loadCache`（保留具体错误）、`freshCachedEvents` 与 `staleCachedEvents`；
+  `cachedHoliday` 只保留给测试。`usableCache` 只接受非本地来源且未过新鲜期的缓存，
+  再要求最晚事件距今超过 7 天。`writeCache(source, events, now)` 返回错误：
+  `Next` 忽略，`Prepare` 上报。
 - `prepare` 是只读旁路：缓存剩余覆盖期够就只打印「缓存仍然可用」，快用完或缓存
-  不可用时才请求接口并写盘；抓取/写盘失败退出 1，参数错误（带多余参数）退出 2。
-- 调用预算：正常一次运行最多一次 HTTP 请求（超时 5s），其余时间走缓存；`prepare`
-  在缓存充足时不发请求。
+  不可用时才按降级链请求网络并写盘；本地规则缓存不算可用，仍会尝试联网。
+  两个网络来源都失败时退出 1，参数错误（带多余参数）退出 2。适合在 shell init 里
+  后台运行，用完整网络超时预热缓存。
+- 调用预算：普通 `work` 的网络总预算 `workFetchBudget`（1s），超时先复用过期缓存，
+  没有可用缓存才走本地规则；`prepare` 用完整超时（主接口 5s、年份文件各 3s），
+  缓存未命中时最多 3 次请求（主接口 + 两个年份文件，年份并发），缓存充足时不发请求。
 - 图标按名称关键字匹配（元旦🎉、春节🧧、清明🌿、劳动🔧、端午🐉、中秋🥮、国庆🇨🇳 等），
   未命中用 📅。
 - 已知限制：新一年放假安排公布前，接口只有公历/农历节日，没有法定放假数据；
-  此时只显示节日兜底，不做往年规律预测。
+  此时元旦 / 春节用本地预测补齐，其它节日只显示最近的公历/农历节日；
+  清明 / 端午 / 中秋仍没有数据，预测也不代表官方安排。
 
 ### shell 集成
 
@@ -437,7 +476,23 @@ go test ./...
   `TestCachedHolidayRejectsBrokenCache` 覆盖版本不符 / JSON 损坏 / 全部过期；
   `TestPrepareReusesUsableCache` 用会报错的 Transport 证明缓存充足时不联网，
   `TestPrepareRefreshesExpiringCache` 用替换 `http.DefaultTransport` 的桩验证刷新与
-  写盘，`TestPrepareFetchError` 验证接口失败即报错。
+  写盘，`TestPrepareFetchError` 验证两个网络来源都失败时报错。
+  降级链由 `TestNextFallsBackToHolidayCN` / `TestNextFallsBackToLocalRules` 覆盖；
+  `TestNextUsesStaleCacheBeforeLocalRules` 钉住「过期缓存优先于本地规则」，
+  `TestFreshCacheWindows` 钉住三种来源的新鲜期，
+  `TestHolidayCNIgnoresWorkdays` / `TestHolidayCNToleratesMissingYear` /
+  `TestHolidayCNBothYearsFail` 覆盖年度文件的解析与年份容错，
+  `TestLocalEvents` 钉住本地规则产出的放假与调休日期。
+- `internal/holiday/predict_test.go`：`TestChineseNewYear` 用 2025–2035 的已知春节日期
+  校验农历年表；`TestNewYearArrangement` 覆盖元旦的七种星期分支；
+  `TestSpringFestivalArrangement` 用 2025–2027 官方安排与未来年份覆盖春节的七种分支；
+  `TestMergePredictions` 钉住「官方已有放假时跳过同次预测、只有节日时用预测补齐」。
+- `internal/holiday/local_test.go`：`TestReadLocalHolidays` 覆盖可信/后备文件的解析、
+  非法条目、缺失与 TOML 损坏；`TestMergeForDisplay` 钉住可信文件只补网络缺口、
+  可信节日优先于内置预测；`TestMergeFallback` 钉住后备文件覆盖内置规则；
+  `TestSummary` 钉住「节日 / 假期」分别取最近事件。
+- `internal/render/render_test.go` 的 `TestPrintHolidaySummary` 钉住两行显示规则
+  （节日早于假期才两行、只有假期时一行、失败占位）。
 - `install_test.sh`（仓库根目录）：不执行安装，只 source `install.sh` 里
   `# ---- 主流程 ----` 之前的函数；覆盖 hook 类型识别、配置命令检测、只改最后一个与去重
   （含 CRLF），以及无终端时 `setup_env` 默认只改最后一个。有可用终端时跳过 `setup_env` 用例，避免阻塞。
@@ -542,7 +597,11 @@ go test ./...
   PowerShell 系模板的输出必须纯 ASCII（`TestPowerShellTemplateIsASCII` 会拦），原因见坑 1。
 - 加平台相关函数：放 `internal/sysinfo` 的 `*_windows.go` / `*_posix.go`，用构建标签隔开；
   其余逻辑必须能在任意平台 `go test`。
-- 改节假日接口或字段：同步 `parseHoliday` / `collectEvents`、缓存结构并递增版本、相关测试、README。
+- 改节假日接口或字段：同步 `primaryEvents` / `collectEvents` / `holidayCNEvents` /
+  `localEvents`、缓存结构并递增版本、相关测试、README。新增来源要同时定义缓存新鲜期。
+  改本地预测规则时同步 `lunar.go` 与 `predict_test.go`；农历年表只覆盖 2025–2100。
+  改本地文件时同步 `local.go` 与 `local_test.go`；改展示规则时同步
+  `render.go` 的 `printHolidaySummary`、`render_test.go` 与 README 的仪表盘说明。
 - 加命令行选项：在 `internal/cli/registerFlags` 里用 pflag 的 `XxxVarP` 注册（带值选项
   不要设 `NoOptDefVal`）；短选项直接写在 shorthand 参数里；在 `internal/cli/help.go`
   的表格里补说明。索引短选项与同名提示会自动从注册信息读取取值规则。

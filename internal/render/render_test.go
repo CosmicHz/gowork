@@ -10,6 +10,7 @@ import (
 
 	"gowork/internal/config"
 	"gowork/internal/console"
+	"gowork/internal/holiday"
 	"gowork/internal/project"
 	"gowork/internal/sysinfo"
 )
@@ -236,6 +237,62 @@ func TestRenderTagsOutputSources(t *testing.T) {
 	}
 	if seen[console.SourceRaw] {
 		t.Error("自行上色的行应走 SourceRaw，不该进入 transform")
+	}
+}
+
+// TestPrintHolidaySummary 钉住「节日 / 假期」两行的显示规则。
+func TestPrintHolidaySummary(t *testing.T) {
+	now := time.Date(2026, 12, 5, 10, 0, 0, 0, time.Local)
+	festival := holiday.Holiday{Known: true, Date: time.Date(2026, 12, 22, 0, 0, 0, 0, time.Local), Name: "冬至节", Icon: "📅"}
+	vacation := holiday.Holiday{Known: true, Date: time.Date(2027, 1, 1, 0, 0, 0, 0, time.Local), Name: "元旦", Days: 3, Icon: "🎉"}
+
+	cases := []struct {
+		desc    string
+		s       holiday.Overview
+		want    []string
+		notWant []string
+	}{
+		{
+			desc: "节日早于假期时显示两行",
+			s:    holiday.Overview{Festival: festival, Vacation: vacation},
+			want: []string{"节日", "冬至节", "假期", "元旦", "(放假 3 天)"},
+		},
+		{
+			desc:    "只有假期",
+			s:       holiday.Overview{Vacation: vacation},
+			want:    []string{"假期", "元旦"},
+			notWant: []string{"节日"},
+		},
+		{
+			desc:    "节日晚于假期时只显示假期",
+			s:       holiday.Overview{Festival: holiday.Holiday{Known: true, Date: time.Date(2027, 2, 6, 0, 0, 0, 0, time.Local), Name: "春节", Icon: "🧧"}, Vacation: vacation},
+			want:    []string{"假期", "元旦"},
+			notWant: []string{"节日", "春节"},
+		},
+		{
+			desc: "数据失败",
+			s:    holiday.Overview{Failed: true},
+			want: []string{"节日", "数据获取失败"},
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.desc, func(t *testing.T) {
+			out := &bytes.Buffer{}
+			r := testRenderer(out)
+			r.printHolidaySummary(c.s, now)
+			got := out.String()
+			for _, want := range c.want {
+				if !strings.Contains(got, want) {
+					t.Errorf("输出缺少 %q：\n%s", want, got)
+				}
+			}
+			for _, notWant := range c.notWant {
+				if strings.Contains(got, notWant) {
+					t.Errorf("输出不该出现 %q：\n%s", notWant, got)
+				}
+			}
+		})
 	}
 }
 

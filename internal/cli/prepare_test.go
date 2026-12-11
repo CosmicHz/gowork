@@ -33,6 +33,8 @@ func TestRunSubcommandPrepareRejectsArgs(t *testing.T) {
 func TestPrepareSubcommandReusesCache(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
+	t.Setenv("APPDATA", dir)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(dir, "cache"))
 	t.Setenv("LOCALAPPDATA", dir)
 
@@ -41,7 +43,7 @@ func TestPrepareSubcommandReusesCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	date := time.Now().AddDate(0, 0, 30).Format(time.DateOnly)
-	payload := fmt.Sprintf(`{"version":4,"events":[{"date":%q,"name":"测试节","type":"festival"}]}`, date)
+	payload := fmt.Sprintf(`{"version":5,"source":"primary","events":[{"date":%q,"name":"测试节","type":"festival"}]}`, date)
 	if err := os.WriteFile(filepath.Join(cacheDir, "holiday-cache.json"), []byte(payload), 0o644); err != nil {
 		t.Fatal(err)
 	}

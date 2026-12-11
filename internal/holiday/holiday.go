@@ -2,6 +2,7 @@
 package holiday
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,8 +19,27 @@ import (
 
 const holidayAPI = "https://uapis.cn/api/v1/misc/holiday-calendar"
 
+// holidayCNURL 是后备数据源：NateScarlet/holiday-cn 按年提供中国法定节假日。
+// 它的年份按国务院文件标题计算，12 月的日期可能落在下一年的文件里，所以总要查两个年份。
+const holidayCNURL = "https://fastly.jsdelivr.net/gh/NateScarlet/holiday-cn@master/%d.json"
+
+// 缓存来源与新鲜度。主接口正常时沿用旧行为：只要还有未来事件就一直复用；
+// 后备来源只在较短窗口内复用，过期后重新尝试主接口。
+const (
+	sourcePrimary   = "primary"
+	sourceHolidayCN = "holiday-cn"
+	sourceLocal     = "local"
+
+	holidayCNCacheTTL = 24 * time.Hour
+	localCacheTTL     = time.Hour
+)
+
+// workFetchBudget 是普通运行（work）愿意为节假日网络等待的总上限。
+// 超时后先复用过期缓存，没有可用缓存才走本地规则；完整抓取交给 prepare。
+const workFetchBudget = 1000 * time.Millisecond
+
 // cacheVersion 变更数据源或缓存结构时递增；版本不匹配的缓存直接丢弃。
-const cacheVersion = 4
+const cacheVersion = 5
 
 // Holiday 是一次查询的结果；Known 为 false 时表示数据不可用。
 type Holiday struct {
@@ -58,62 +78,155 @@ type holidayEvent struct {
 	Type string `json:"type"`
 }
 
+type holidayCNEvent struct {
+	Name     string `json:"name"`
+	Date     string `json:"date"`
+	IsOffDay bool   `json:"isOffDay"`
+}
+
+// holidayCNDocument 是 holiday-cn 的节假日文件结构；只有 days 有用。
+type holidayCNDocument struct {
+	Days []holidayCNEvent `json:"days"`
+}
+
 // 整理过的节日记录。
 // 每条记录是「日期 + 名称 + 类型」，后续运行据此重新挑选最近的节日。
 type holidayCache struct {
-	Version int                  `json:"version"`
-	Events  []cachedHolidayEvent `json:"events"`
+	Version   int                  `json:"version"`
+	Source    string               `json:"source"`     // primary / holiday-cn / local
+	FetchedAt time.Time            `json:"fetched_at"` // 该来源写入缓存的时间
+	Events    []cachedHolidayEvent `json:"events"`
 }
 
 type cachedHolidayEvent struct {
 	Date string `json:"date"`
 	Name string `json:"name"`
-	Type string `json:"type"` // rest（法定放假）或 festival（公历/农历节日）
+	Type string `json:"type"` // rest（放假）、work（调休上班）或 festival（公历/农历节日）
 }
 
-// Next 返回下一个放假日或节日：先从缓存里的节日记录中挑，全部过期后才请求接口。
-// 查询失败不写缓存，下次运行仍会重试。
+// Failed 是数据不可用时的占位结果。
+func Failed() Holiday {
+	return Holiday{Name: "数据获取失败", Icon: "⚠️", Known: false}
+}
+
+// Next 返回下一个放假日或节日（保持“放假日优先”的旧行为）。
 func Next(now time.Time) Holiday {
-	if h, ok := readCache(now); ok {
-		return h
+	events, ok := loadEvents(now)
+	if !ok {
+		return Failed()
 	}
-	resp, err := fetch(now)
+	h, err := selectFromEvents(events, now)
 	if err != nil {
-		return Holiday{Name: "数据获取失败", Icon: "⚠️"}
+		return Failed()
 	}
-	h, err := parseHoliday(resp, now)
-	if err != nil {
-		return Holiday{Name: "数据获取失败", Icon: "⚠️"}
-	}
-	_ = writeCache(resp)
 	return h
 }
 
-// Prepare 检查缓存：剩余覆盖期还够就直接复用，快用完或不可用时请求接口。
-// 返回的 bool 表示这次是否真的重新抓取。供 prepare 子命令提前预热。
+// Overview 是仪表盘「节日 / 假期」两行所需的数据。
+type Overview struct {
+	Festival Holiday // 最近的不放假节日；没有时 Known=false
+	Vacation Holiday // 下一个放假日；没有时 Known=false
+	Failed   bool    // 所有来源都不可用
+}
+
+// Summary 返回最近的不放假节日与下一个放假日，供仪表盘分两行展示。
+func Summary(now time.Time) Overview {
+	events, ok := loadEvents(now)
+	if !ok {
+		return Overview{Failed: true}
+	}
+	rest, festivals := eventMaps(events)
+	today := startOfDay(now)
+
+	var o Overview
+	if start, name := earliestFrom(festivals, today); name != "" {
+		o.Festival = Holiday{Known: true, Date: start, Name: name, Icon: holidayIcon(name)}
+	}
+	if start, name := earliestFrom(rest, today); name != "" {
+		o.Vacation = Holiday{
+			Known: true,
+			Date:  start,
+			Name:  name,
+			Days:  restRun(rest, start),
+			Icon:  holidayIcon(name),
+		}
+	}
+	return o
+}
+
+// loadEvents 按来源链取出展示用事件列表，并完成可信文件与本地预测的合并。
+// 缓存只写官方网络事件；本地来源写 sourceLocal 短缓存。
+func loadEvents(now time.Time) ([]cachedHolidayEvent, bool) {
+	trusted := trustedHolidayEvents()
+	predicted := predictedEvents(now)
+
+	if events, ok := freshCachedEvents(now); ok {
+		return mergeForDisplay(events, trusted, predicted), true
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), workFetchBudget)
+	events, source, err := fetchNetwork(ctx, now)
+	cancel()
+	if err == nil {
+		_ = writeCache(source, events, now)
+		return mergeForDisplay(events, trusted, predicted), true
+	}
+	if events, ok := staleCachedEvents(now); ok {
+		return mergeForDisplay(events, trusted, predicted), true
+	}
+
+	events = localEvents(now)
+	events = mergeFallback(fallbackHolidayEvents(), events)
+	// 网络完全不可用时，可信文件同样参与；它优先于后备文件与内置规则。
+	events = mergeFallback(trusted, events)
+	if _, err := selectFromEvents(events, now); err != nil {
+		return nil, false
+	}
+	_ = writeCache(sourceLocal, events, now)
+	return events, true
+}
+
+// Prepare 预热节假日缓存，供 `gowork prepare` 子命令使用。
+// 缓存来源不是 local、未过该来源的新鲜期、且最晚事件距今超过 prepareMargin 时直接复用；
+// 否则按主接口 → holiday-cn 的顺序完整抓取（work 命令的自动抓取是 1000ms 超时，这里要更长）并写盘。
+// 返回的 Holiday 已合并可信文件与本地预测；refreshed 表示这次是否真的重新抓取；
+// error 表示抓取或写盘失败。
 func Prepare(now time.Time) (Holiday, bool, error) {
 	if h, ok := usableCache(now); ok {
 		return h, false, nil
 	}
 
-	resp, err := fetch(now)
+	events, source, err := fetchNetwork(context.Background(), now)
 	if err != nil {
 		return Holiday{}, false, err
 	}
-	h, err := parseHoliday(resp, now)
+	h, err := selectFromEvents(mergeForDisplay(events, trustedHolidayEvents(), predictedEvents(now)), now)
 	if err != nil {
 		return Holiday{}, false, err
 	}
-	if err := writeCache(resp); err != nil {
+	if err := writeCache(source, events, now); err != nil {
 		return Holiday{}, false, err
 	}
 	return h, true, nil
 }
 
-// usableCache 返回缓存里可复用、且剩余覆盖期超过 prepareMargin 的节日。
-// 缓存不可用、挑不出未来节日或即将过期时返回 false。
+// usableCache 判断缓存能否直接供 Prepare 复用：
+// 来源不是 local、未过该来源的新鲜期、最晚事件距今超过 prepareMargin，
+// 且还能挑出未来节日。满足时返回合并可信文件与本地预测后的展示结果和 true。
+// 本地规则只是显示兜底，数据不可靠，不当作可复用缓存。
 func usableCache(now time.Time) (Holiday, bool) {
-	return cachedHoliday(now, prepareMargin)
+	c, err := loadCache()
+	if err != nil || c.Source == sourceLocal || !freshCache(c, now) {
+		return Holiday{}, false
+	}
+	if lastEventDate(c.Events).Sub(startOfDay(now)) <= prepareMargin {
+		return Holiday{}, false
+	}
+	h, err := selectFromEvents(mergeForDisplay(c.Events, trustedHolidayEvents(), predictedEvents(now)), now)
+	if err != nil {
+		return Holiday{}, false
+	}
+	return h, true
 }
 
 // prepareMargin 是缓存剩余覆盖期的下限：最晚的事件日期距今不足这么多天时提前刷新，
@@ -159,20 +272,61 @@ func Line(h Holiday, now time.Time) string {
 	return h.Name + h.Icon + "  " + msg
 }
 
-// fetch 按天查询今天的万年历和节日，一次请求拿回当天与前后两段节日。
+// fetchNetwork 依次尝试联网来源，返回第一个能挑出未来节日的来源。
+// primary 失败或数据不可用就换 holiday-cn，两个都失败才返回错误。
+func fetchNetwork(ctx context.Context, now time.Time) ([]cachedHolidayEvent, string, error) {
+	var lastErr error
+	for _, src := range []struct {
+		name string
+		load func(context.Context, time.Time) ([]cachedHolidayEvent, error)
+	}{
+		{sourcePrimary, primaryEvents},
+		{sourceHolidayCN, holidayCNEvents},
+	} {
+		events, err := src.load(ctx, now)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if _, err := selectFromEvents(events, now); err != nil {
+			lastErr = err
+			continue
+		}
+		return events, src.name, nil
+	}
+	if lastErr == nil {
+		lastErr = errors.New("没有可用的节日数据")
+	}
+	return nil, "", lastErr
+}
+
+// primaryEvents 请求主接口并整理成事件列表。
+func primaryEvents(ctx context.Context, now time.Time) ([]cachedHolidayEvent, error) {
+	resp, err := fetchPrimary(ctx, now)
+	if err != nil {
+		return nil, err
+	}
+	return collectEvents(resp), nil
+}
+
+// fetchPrimary 按天查询今天的万年历和节日，一次请求拿回当天与前后两段节日。
 // 取到的节日包含公历、农历节日和节气。
 // API 接受一个 exclude_past 参数，文档写的是“过滤今天之前已经过去的节日”，
 // 但是我们不传，因为它所谓的“今天”是服务器时间，不是我们传的 date，传的话可能导致困惑，
 // 特此记录。
-func fetch(now time.Time) (holidayResponse, error) {
+func fetchPrimary(ctx context.Context, now time.Time) (holidayResponse, error) {
 	q := url.Values{}
 	q.Set("date", now.Format(time.DateOnly))
 	q.Set("holiday_type", "all")
 	q.Set("include_nearby", "true")
 	q.Set("nearby_limit", "30")
 
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, holidayAPI+"?"+q.Encode(), nil)
+	if err != nil {
+		return holidayResponse{}, err
+	}
 	client := &http.Client{Timeout: 5 * time.Second}
-	resp, err := client.Get(holidayAPI + "?" + q.Encode())
+	resp, err := client.Do(req)
 	if err != nil {
 		return holidayResponse{}, err
 	}
@@ -189,11 +343,140 @@ func fetch(now time.Time) (holidayResponse, error) {
 	return r, nil
 }
 
+// holidayCNEvents 抓取 holiday-cn 的当前年与下一年文件并合并。
+// 只保留 isOffDay 为 true 的放假日，调休上班日（false）忽略。
+// 两个年份只要有一个成功就算成功：次年的文件在排期公布前通常并不存在。
+func holidayCNEvents(ctx context.Context, now time.Time) ([]cachedHolidayEvent, error) {
+	years := []int{now.Year(), now.Year() + 1}
+	client := &http.Client{Timeout: 3 * time.Second}
+
+	type result struct {
+		events []cachedHolidayEvent
+		err    error
+	}
+	results := make(chan result, len(years))
+	for _, year := range years {
+		go func(year int) {
+			events, err := fetchHolidayCNYear(ctx, client, year)
+			results <- result{events, err}
+		}(year)
+	}
+
+	var (
+		events  []cachedHolidayEvent
+		lastErr error
+		ok      int
+	)
+	for range years {
+		r := <-results
+		if r.err != nil {
+			lastErr = r.err
+			continue
+		}
+		ok++
+		events = append(events, r.events...)
+	}
+	if ok == 0 {
+		return nil, lastErr
+	}
+	return normalizeEvents(events), nil
+}
+
+// fetchHolidayCNYear 读取 holiday-cn 的一个年份文件。
+func fetchHolidayCNYear(ctx context.Context, client *http.Client, year int) ([]cachedHolidayEvent, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf(holidayCNURL, year), nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("holiday-cn 返回 %s", resp.Status)
+	}
+
+	var doc holidayCNDocument
+	if err := json.NewDecoder(resp.Body).Decode(&doc); err != nil {
+		return nil, err
+	}
+	var events []cachedHolidayEvent
+	for _, d := range doc.Days {
+		if !d.IsOffDay || d.Date == "" || d.Name == "" {
+			continue
+		}
+		events = append(events, cachedHolidayEvent{Date: d.Date, Name: d.Name, Type: "rest"})
+	}
+	return events, nil
+}
+
+// normalizeEvents 按日期与类型去重并排序，供多来源合并后使用。
+func normalizeEvents(events []cachedHolidayEvent) []cachedHolidayEvent {
+	seen := make(map[string]bool, len(events))
+	out := make([]cachedHolidayEvent, 0, len(events))
+	for _, e := range events {
+		key := e.Date + "/" + e.Type
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, e)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Date != out[j].Date {
+			return out[i].Date < out[j].Date
+		}
+		return out[i].Type < out[j].Type
+	})
+	return out
+}
+
+// fixedHolidayRule 是本地后备里不预测调休的固定日期规则。
+// 只给法定放假日，不含周末与调休拼出的连休；元旦与春节由预测规则生成。
+// days 是法定放假天数。
+type fixedHolidayRule struct {
+	name  string
+	month time.Month
+	day   int
+	days  int
+}
+
+var fixedHolidayRules = []fixedHolidayRule{
+	{"劳动节", time.May, 1, 2},
+	{"国庆节", time.October, 1, 3},
+}
+
+// localEvents 用本地规则生成当前年与下一年的放假日与调休上班日：
+// 元旦、春节按星期预测，劳动节与国庆节只给固定法定日期。
+func localEvents(now time.Time) []cachedHolidayEvent {
+	events := predictedEvents(now)
+	for year := now.Year(); year <= now.Year()+1; year++ {
+		for _, rule := range fixedHolidayRules {
+			for i := 0; i < rule.days; i++ {
+				d := time.Date(year, rule.month, rule.day+i, 0, 0, 0, 0, time.Local)
+				events = append(events, cachedHolidayEvent{
+					Date: d.Format(time.DateOnly),
+					Name: rule.name,
+					Type: "rest",
+				})
+			}
+		}
+	}
+	return normalizeEvents(events)
+}
+
 // parseHoliday 从按天查询的结果里挑出今天或之后的节日。
 // 优先取法定节假日（legal_rest）并统计整段放假天数；法定排期还没公布时，
 // 退回最近的一个公历/农历节日，只是没有放假天数可报。节气不算节日。
 func parseHoliday(r holidayResponse, now time.Time) (Holiday, error) {
-	rest, festivals := eventMaps(collectEvents(r))
+	return selectFromEvents(collectEvents(r), now)
+}
+
+// selectFromEvents 从整理后的事件列表里挑出今天或之后最近的节日。
+func selectFromEvents(events []cachedHolidayEvent, now time.Time) (Holiday, error) {
+	rest, festivals := eventMaps(events)
 	return selectHoliday(rest, festivals, now)
 }
 
@@ -326,21 +609,32 @@ func restRun(rest map[string]string, start time.Time) int {
 	}
 }
 
-// readCache 读取节日缓存，缓存里还有未来的节日就复用，
-// 没有则返回 false，让调用方重新请求网络。
-func readCache(now time.Time) (Holiday, bool) {
-	return cachedHoliday(now, 0)
+// freshCachedEvents 返回仍在新鲜期内、且还能挑出未来节日的缓存事件。
+// 缓存里的原始事件不含可信文件与本地预测；展示时由 loadEvents 合并。
+func freshCachedEvents(now time.Time) ([]cachedHolidayEvent, bool) {
+	c, err := loadCache()
+	if err != nil || !freshCache(c, now) {
+		return nil, false
+	}
+	if _, err := selectFromEvents(c.Events, now); err != nil {
+		return nil, false
+	}
+	return c.Events, true
 }
 
-// cachedHoliday 从缓存里挑出今天或之后最近的节日；离此时不足 margin 时
-// 视为不可用（margin <= 0 表示不要求剩余期）。
+// cachedHoliday 从缓存里挑出今天或之后最近的节日；缓存已过该来源的新鲜期或
+// 离此时不足 margin 时视为不可用（margin <= 0 表示不要求剩余期）。
 func cachedHoliday(now time.Time, margin time.Duration) (Holiday, bool) {
 	c, err := loadCache()
-	if err != nil {
+	if err != nil || !freshCache(c, now) {
 		return Holiday{}, false
 	}
-	rest, festivals := eventMaps(c.Events)
-	h, err := selectHoliday(rest, festivals, now)
+	return holidayFromCache(c, now, margin)
+}
+
+// holidayFromCache 从缓存事件里挑节日，并按 margin 检查覆盖期。
+func holidayFromCache(c holidayCache, now time.Time, margin time.Duration) (Holiday, bool) {
+	h, err := selectFromEvents(c.Events, now)
 	if err != nil {
 		return Holiday{}, false
 	}
@@ -348,6 +642,34 @@ func cachedHoliday(now time.Time, margin time.Duration) (Holiday, bool) {
 		return Holiday{}, false
 	}
 	return h, true
+}
+
+// freshCache 判断缓存是否还在该来源的复用窗口内。
+// 主接口的缓存沿用旧行为：只要还有未来事件就一直用。
+func freshCache(c holidayCache, now time.Time) bool {
+	switch c.Source {
+	case sourceHolidayCN:
+		return now.Sub(c.FetchedAt) < holidayCNCacheTTL
+	case sourceLocal:
+		return now.Sub(c.FetchedAt) < localCacheTTL
+	}
+	return true
+}
+
+// staleCachedEvents 在联网全部失败后复用过期缓存：数据虽然旧，但仍比本地规则准确。
+// 顺手刷新时间戳，避免每次启动都重新等待超时；下次超过窗口再试网络。
+func staleCachedEvents(now time.Time) ([]cachedHolidayEvent, bool) {
+	c, err := loadCache()
+	if err != nil {
+		return nil, false
+	}
+	// 缓存里必须先有未过去的官方事件，否则预测不能替它续命。
+	if _, err := selectFromEvents(c.Events, now); err != nil {
+		return nil, false
+	}
+	c.FetchedAt = now
+	_ = saveCache(c)
+	return c.Events, true
 }
 
 // loadCache 读取并通过版本检查后的缓存。
@@ -372,15 +694,21 @@ func loadCache() (holidayCache, error) {
 	return c, nil
 }
 
-// writeCache 把接口返回整理成记录列表后落盘。
-func writeCache(r holidayResponse) error {
+// writeCache 把事件列表连同来源与时间戳落盘。
+func writeCache(source string, events []cachedHolidayEvent, now time.Time) error {
+	return saveCache(holidayCache{
+		Version:   cacheVersion,
+		Source:    source,
+		FetchedAt: now,
+		Events:    events,
+	})
+}
+
+// saveCache 直接写出缓存结构，供复用过期缓存时刷新时间戳。
+func saveCache(c holidayCache) error {
 	path, err := cachePath()
 	if err != nil {
 		return err
-	}
-	c := holidayCache{
-		Version: cacheVersion,
-		Events:  collectEvents(r),
 	}
 	raw, err := json.Marshal(c)
 	if err != nil {
