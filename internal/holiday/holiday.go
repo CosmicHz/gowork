@@ -449,7 +449,7 @@ var fixedHolidayRules = []fixedHolidayRule{
 }
 
 // localEvents 用本地规则生成当前年与下一年的放假日与调休上班日：
-// 元旦、春节按星期预测，劳动节与国庆节只给固定法定日期。
+// 元旦、端午、春节按星期预测，劳动节与国庆节只给固定法定日期。
 func localEvents(now time.Time) []cachedHolidayEvent {
 	events := predictedEvents(now)
 	for year := now.Year(); year <= now.Year()+1; year++ {

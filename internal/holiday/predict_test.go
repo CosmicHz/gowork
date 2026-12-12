@@ -58,6 +58,26 @@ func TestChineseNewYear(t *testing.T) {
 	}
 }
 
+func TestDuanwuDate(t *testing.T) {
+	cases := map[int]string{
+		2025: "2025-05-31",
+		2026: "2026-06-19",
+		2027: "2027-06-09",
+		2028: "2028-05-28", // 闰五月在端午之后
+		2031: "2031-06-24", // 闰三月在端午之前
+	}
+	for year, want := range cases {
+		cny, ok := chineseNewYear(year)
+		if !ok {
+			t.Fatalf("chineseNewYear(%d) 不可用", year)
+		}
+		got, ok := lunarFifthMonthFifth(year, cny)
+		if !ok || got.Format(time.DateOnly) != want {
+			t.Errorf("lunarFifthMonthFifth(%d) = %v, %v; 想要 %s", year, got, ok, want)
+		}
+	}
+}
+
 func TestNewYearArrangement(t *testing.T) {
 	cases := []struct {
 		year int

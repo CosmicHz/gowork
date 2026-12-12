@@ -11,7 +11,7 @@ const lunarBaseYear = 2025
 //   - bit 16：闰月为 30 天（否则 29 天）；
 //   - bit 3..0：闰月月份，0 表示无闰月。
 //
-// 只用来推算春节日期，不处理月、日。数据是通用的农历年表。
+// 用来推算春节和端午的公历日期。
 var lunarYearInfo = []uint32{
 	0x0a6e6, // 2025
 	0x0a4e0, // 2026
@@ -91,28 +91,19 @@ var lunarYearInfo = []uint32{
 	0x0d520, // 2100
 }
 
-// lunarYearLength 返回一个农历年的天数；超出年表范围时返回 false。
-func lunarYearLength(year int) (int, bool) {
-	if year < lunarBaseYear || year >= lunarBaseYear+len(lunarYearInfo) {
-		return 0, false
-	}
-	info := lunarYearInfo[year-lunarBaseYear]
-
-	// 12 个月都按 29 天计，再按置位补成 30 天。
-	days := 348
-	for i := uint32(0x8000); i > 0x8; i >>= 1 {
-		if info&i != 0 {
+// lunarDaysBeforeMonth 累计指定常规月之前的天数，含落在之前的闰月。
+// month 为 13 时累计整年；闰月排在同名常规月之后。
+func lunarDaysBeforeMonth(info uint32, month int) int {
+	days := 29 * (month - 1)
+	for m := 1; m < month; m++ {
+		if info&(0x8000>>(m-1)) != 0 {
 			days++
 		}
 	}
-	if leap := int(info & 0xf); leap != 0 {
-		if info&0x10000 != 0 {
-			days += 30
-		} else {
-			days += 29
-		}
+	if leap := int(info & 0xf); leap != 0 && leap < month {
+		days += 29 + int(info>>16&1)
 	}
-	return days, true
+	return days
 }
 
 // chineseNewYear 返回某公历年的春节（正月初一）；超出年表范围时返回 false。
@@ -121,27 +112,35 @@ func chineseNewYear(year int) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	d := time.Date(lunarBaseYear, time.January, 29, 0, 0, 0, 0, time.Local)
-	for y := lunarBaseYear; y < year; y++ {
-		n, ok := lunarYearLength(y)
-		if !ok {
-			return time.Time{}, false
-		}
-		d = d.AddDate(0, 0, n)
+	for _, info := range lunarYearInfo[:year-lunarBaseYear] {
+		d = d.AddDate(0, 0, lunarDaysBeforeMonth(info, 13))
 	}
 	return d, true
 }
 
-// predictedEvents 生成当前年与下一年的元旦、春节预测。
-// 春节日期超出农历年表范围时跳过春节，不影响元旦。
+// predictedEvents 生成当前年与下一年的元旦、端午、春节预测。
+// 超出农历年表范围时跳过端午和春节，不影响元旦。
 func predictedEvents(now time.Time) []cachedHolidayEvent {
 	var events []cachedHolidayEvent
 	for year := now.Year(); year <= now.Year()+1; year++ {
 		events = append(events, newYearArrangement(year)...)
 		if cny, ok := chineseNewYear(year); ok {
 			events = append(events, springFestivalArrangement(cny)...)
+			if duanwu, ok := lunarFifthMonthFifth(year, cny); ok {
+				events = append(events, singleDayHolidayArrangement("端午节", duanwu)...)
+			}
 		}
 	}
 	return normalizeEvents(events)
+}
+
+// lunarFifthMonthFifth 返回农历五月初五（端午节）的公历日期。
+func lunarFifthMonthFifth(year int, cny time.Time) (time.Time, bool) {
+	if year < lunarBaseYear || year >= lunarBaseYear+len(lunarYearInfo) {
+		return time.Time{}, false
+	}
+	days := lunarDaysBeforeMonth(lunarYearInfo[year-lunarBaseYear], 5)
+	return cny.AddDate(0, 0, days+4), true
 }
 
 // newYearArrangement 预测某年元旦的放假与调休。
@@ -149,26 +148,32 @@ func predictedEvents(now time.Time) []cachedHolidayEvent {
 // 周二向前借周日，节前周六补班；周三只放当天；周四向后借周六，节后周日补班。
 func newYearArrangement(year int) []cachedHolidayEvent {
 	jan1 := time.Date(year, time.January, 1, 0, 0, 0, 0, time.Local)
-	switch jan1.Weekday() {
+	return singleDayHolidayArrangement("元旦", jan1)
+}
+
+// singleDayHolidayArrangement 按元旦使用的周末拼接规则，预测一个单日节日。
+// 规则是一个保守的本地兜底，不代表国务院最终公布的年度安排。
+func singleDayHolidayArrangement(name string, day time.Time) []cachedHolidayEvent {
+	switch day.Weekday() {
 	case time.Monday:
 		// 周六、周日、周一
-		return arrangement("元旦", prevWeekday(jan1, time.Saturday), 3)
+		return arrangement(name, prevWeekday(day, time.Saturday), 3)
 	case time.Tuesday:
 		// 周日、周一、周二；前一个周六补班
-		start := jan1.AddDate(0, 0, -2)
-		return arrangement("元旦", start, 3, prevWeekday(start, time.Saturday))
+		start := day.AddDate(0, 0, -2)
+		return arrangement(name, start, 3, prevWeekday(start, time.Saturday))
 	case time.Wednesday:
-		return arrangement("元旦", jan1, 1)
+		return arrangement(name, day, 1)
 	case time.Thursday:
 		// 周四、周五、周六；后一个周日补班
-		end := jan1.AddDate(0, 0, 2)
-		return arrangement("元旦", jan1, 3, nextWeekday(end, time.Sunday))
+		end := day.AddDate(0, 0, 2)
+		return arrangement(name, day, 3, nextWeekday(end, time.Sunday))
 	case time.Friday, time.Saturday:
 		// 周五、周六、周日 / 周六、周日、周一
-		return arrangement("元旦", jan1, 3)
+		return arrangement(name, day, 3)
 	default: // time.Sunday
 		// 周六、周日、周一
-		return arrangement("元旦", jan1.AddDate(0, 0, -1), 3)
+		return arrangement(name, day.AddDate(0, 0, -1), 3)
 	}
 }
 
