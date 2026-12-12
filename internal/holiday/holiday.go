@@ -38,8 +38,8 @@ const (
 // 超时后先复用过期缓存，没有可用缓存才走本地规则；完整抓取交给 prepare。
 const workFetchBudget = 1000 * time.Millisecond
 
-// cacheVersion 变更数据源或缓存结构时递增；版本不匹配的缓存直接丢弃。
-const cacheVersion = 5
+// cacheVersion 变更数据源或缓存结构时递增；版本不匹配的缓存直接忽略。
+const cacheVersion = 6
 
 // Holiday 是一次查询的结果；Known 为 false 时表示数据不可用。
 type Holiday struct {
@@ -175,8 +175,7 @@ func loadEvents(now time.Time) ([]cachedHolidayEvent, bool) {
 		return mergeForDisplay(events, trusted, predicted), true
 	}
 
-	events = localEvents(now)
-	events = mergeFallback(fallbackHolidayEvents(), events)
+	events = mergeFallback(fallbackHolidayEvents(), predicted)
 	// 网络完全不可用时，可信文件同样参与；它优先于后备文件与内置规则。
 	events = mergeFallback(trusted, events)
 	if _, err := selectFromEvents(events, now); err != nil {
@@ -431,40 +430,6 @@ func normalizeEvents(events []cachedHolidayEvent) []cachedHolidayEvent {
 		return out[i].Type < out[j].Type
 	})
 	return out
-}
-
-// fixedHolidayRule 是本地后备里不预测调休的固定日期规则。
-// 只给法定放假日，不含周末与调休拼出的连休；元旦与春节由预测规则生成。
-// days 是法定放假天数。
-type fixedHolidayRule struct {
-	name  string
-	month time.Month
-	day   int
-	days  int
-}
-
-var fixedHolidayRules = []fixedHolidayRule{
-	{"劳动节", time.May, 1, 2},
-	{"国庆节", time.October, 1, 3},
-}
-
-// localEvents 用本地规则生成当前年与下一年的放假日与调休上班日：
-// 元旦、端午、春节按星期预测，劳动节与国庆节只给固定法定日期。
-func localEvents(now time.Time) []cachedHolidayEvent {
-	events := predictedEvents(now)
-	for year := now.Year(); year <= now.Year()+1; year++ {
-		for _, rule := range fixedHolidayRules {
-			for i := 0; i < rule.days; i++ {
-				d := time.Date(year, rule.month, rule.day+i, 0, 0, 0, 0, time.Local)
-				events = append(events, cachedHolidayEvent{
-					Date: d.Format(time.DateOnly),
-					Name: rule.name,
-					Type: "rest",
-				})
-			}
-		}
-	}
-	return normalizeEvents(events)
 }
 
 // parseHoliday 从按天查询的结果里挑出今天或之后的节日。

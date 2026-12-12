@@ -285,7 +285,7 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
   每年一个文件，只含法定节假日；只收 `isOffDay: true` 的日期作为 `rest`，
   调休上班日（`false`）忽略。年份按国务院文件标题计算，12 月的日期可能落在下一年，
   所以并发抓取**当前年与下一年**，只要有一个年份成功就算成功（次年文件在排期公布前通常不存在）。
-- 后备二：本地规则（`lunar.go` + `localEvents`）：
+- 后备二：本地规则（`lunar.go` 的 `predictedEvents`）：
   - 元旦、端午按节日日期的星期预测：周一 / 周五 / 周六 / 周日与周末连休 3 天不调休；
     周二借用前一个周日、节前周六补班；周三只放当天；周四借用后一个周六、节后周日补班。
   - 春节按年初一的星期预测（`springFestivalArrangement`）：周一 9 天（除夕起）、
@@ -295,7 +295,7 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
   - 端午按 `lunarYearInfo` 计算农历五月初五；元旦、端午复用单日节日的周末拼接规则；
   - 春节和端午日期来自 `lunarYearInfo`（2025–2100 的农历年表）；
     超出范围时跳过这两项预测。
-  - 劳动节 5/1–5/2、国庆节 10/1–10/3 仍只给固定法定天数，不预测调休。
+  - 劳动节、国庆节等不做本地放假预测。
   - 预测会同时产出 `rest` 与 `work` 事件；`eventMaps` 忽略 `work`，
     `restRun` 仍然只数 `rest`，所以 `work` 只影响缓存内容与测试。
 - `collectEvents` 只收 `legal_rest`、`solar_festival`、`lunar_festival`；
@@ -304,7 +304,7 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
   `festival` 与最近的 `rest`，由 render 决定显示一行还是「节日 / 假期」两行。
 - 放假天数用 `restRun` 算**整段**长度：从选中日期向前找到假期开头再向后数，
   所以假期第 3 天看到的也是完整天数。这也是一直要缓存 `nearby.previous` 的原因。
-- 缓存：`holiday-cache.json`，结构 `{version: 5, source, fetched_at, events: [{date, name, type}]}`。
+- 缓存：`holiday-cache.json`，结构 `{version: 6, source, fetched_at, events: [{date, name, type}]}`。
   存的是整理后的事件列表，不是接口原文；读取时用同一套挑选逻辑重新算。
 - 缓存新鲜度按来源区分（`freshCache`）：`primary` 沿用旧行为，只要还有未来事件就一直复用；
   `holiday-cn` 保留 24 小时，`local` 保留 1 小时。过期后重新尝试主接口。
@@ -483,7 +483,8 @@ go test ./...
   `TestFreshCacheWindows` 钉住三种来源的新鲜期，
   `TestHolidayCNIgnoresWorkdays` / `TestHolidayCNToleratesMissingYear` /
   `TestHolidayCNBothYearsFail` 覆盖年度文件的解析与年份容错，
-  `TestLocalEvents` 钉住本地规则产出的放假与调休日期。
+  `TestPredictedEvents` 钉住本地规则产出的放假与调休日期，`TestNextIgnoresOldLocalCache`
+  验证新鲜或过期的旧本地缓存都不会恢复已移除的预测。
 - `internal/holiday/predict_test.go`：`TestChineseNewYear` 用 2025–2035 的已知春节日期
   校验农历年表；`TestNewYearArrangement` 覆盖元旦的七种星期分支；
   `TestSpringFestivalArrangement` 用 2025–2027 官方安排与未来年份覆盖春节的七种分支；
@@ -544,8 +545,8 @@ go test ./...
    之前的事件在 `nearby.previous`。
 5. **假期中途只向后数会少算天数**。必须用 `nearby.previous` 找假期开头，`restRun` 才给出
    整段长度；缓存也必须保留 previous。
-6. **缓存要存整理后的数据**，不要原样存接口响应；数据结构变化时递增
-   `cacheVersion`（当前 4）；版本不匹配的缓存直接丢弃。
+6. **缓存要存整理后的数据**，不要原样存接口响应；缓存数据变化时递增
+   `cacheVersion`，版本不匹配的缓存直接忽略。
 7. **`-N` 不能靠 pflag 的 `-N` 解析**。`-1`…`-9` 必须注册成真正的短选项并设
    `NoOptDefVal`；`-10` 及以上和 `-12` 这种两位数是陷阱（会被拆成两个短选项），
    由 `cli.checkIndexArgs` 在解析前拦下，提示改用 `--recent N`。
@@ -599,7 +600,7 @@ go test ./...
 - 加平台相关函数：放 `internal/sysinfo` 的 `*_windows.go` / `*_posix.go`，用构建标签隔开；
   其余逻辑必须能在任意平台 `go test`。
 - 改节假日接口或字段：同步 `primaryEvents` / `collectEvents` / `holidayCNEvents` /
-  `localEvents`、缓存结构并递增版本、相关测试、README。新增来源要同时定义缓存新鲜期。
+  `predictedEvents`、缓存结构并递增版本、相关测试、README。新增来源要同时定义缓存新鲜期。
   改本地预测规则时同步 `lunar.go` 与 `predict_test.go`；农历年表只覆盖 2025–2100。
   改本地文件时同步 `local.go` 与 `local_test.go`；改展示规则时同步
   `render.go` 的 `printHolidaySummary`、`render_test.go` 与 README 的仪表盘说明。
@@ -627,7 +628,7 @@ go test ./...
 ## 已知限制
 
 - 字符宽度是近似值，emoji + 变体选择符可能差一列（只影响对齐与截断）。
-- 新一年法定排期公布前只有节日兜底，不预测放假安排。
+- 法定排期公布前，只对元旦、端午和春节预测放假安排。
 - 安装脚本默认下载最新 release，只覆盖 linux / darwin / windows 的 amd64 / arm64；
   其他平台或需要最新源码时用 `--from-source` / `-FromSource`，此时需要本机 Go。
 - 一键脚本只自动配置当前 shell（`$SHELL` 对应的 rc / PowerShell 的 `$PROFILE`）；

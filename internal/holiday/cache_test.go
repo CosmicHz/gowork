@@ -293,8 +293,8 @@ func TestNextFallsBackToLocalRules(t *testing.T) {
 	})
 
 	h := Next(now)
-	if h.Name != "国庆节" || h.Days != 3 || h.Icon != "🇨🇳" {
-		t.Errorf("Next = %+v, 想要本地规则里的国庆节 / 3 天", h)
+	if h.Name != "元旦" || h.Days != 3 {
+		t.Errorf("Next = %+v, 想要本地规则里的元旦 / 3 天", h)
 	}
 
 	c, err := loadCache()
@@ -303,6 +303,31 @@ func TestNextFallsBackToLocalRules(t *testing.T) {
 	}
 	if c.Source != sourceLocal {
 		t.Errorf("缓存来源 = %q, 想要 %q", c.Source, sourceLocal)
+	}
+}
+
+func TestNextIgnoresOldLocalCache(t *testing.T) {
+	now := time.Date(2026, 4, 30, 10, 0, 0, 0, time.Local)
+	for _, age := range []time.Duration{0, 2 * time.Hour} {
+		t.Run(age.String(), func(t *testing.T) {
+			isolateCache(t)
+			writeTestCacheData(t, holidayCache{
+				Version:   5,
+				Source:    sourceLocal,
+				FetchedAt: now.Add(-age),
+				Events: []cachedHolidayEvent{
+					{Date: "2026-05-01", Name: "劳动节", Type: "rest"},
+					{Date: "2026-10-01", Name: "国庆节", Type: "rest"},
+				},
+			})
+			stubTransport(t, func(*http.Request) (*http.Response, error) {
+				return nil, io.EOF
+			})
+
+			if h := Next(now); h.Name != "端午节" {
+				t.Errorf("Next = %+v, 想要跳过旧缓存并显示端午节", h)
+			}
+		})
 	}
 }
 
@@ -477,7 +502,7 @@ func TestPrepareRefreshesLocalCache(t *testing.T) {
 		Source:    sourceLocal,
 		FetchedAt: now,
 		Events: []cachedHolidayEvent{{
-			Date: now.AddDate(0, 0, 30).Format(time.DateOnly), Name: "国庆节", Type: "rest",
+			Date: "2027-01-01", Name: "元旦", Type: "rest",
 		}},
 	})
 	// 本地规则只是显示兜底：即使缓存新鲜，prepare 也应尝试联网。
@@ -488,9 +513,9 @@ func TestPrepareRefreshesLocalCache(t *testing.T) {
 	}
 }
 
-func TestLocalEvents(t *testing.T) {
+func TestPredictedEvents(t *testing.T) {
 	now := time.Date(2026, 6, 1, 10, 0, 0, 0, time.Local)
-	events := localEvents(now)
+	events := predictedEvents(now)
 
 	rest := make(map[string]string)
 	work := make(map[string]string)
@@ -505,23 +530,19 @@ func TestLocalEvents(t *testing.T) {
 		}
 	}
 
-	// 元旦、端午、春节按星期预测，劳动节与国庆节仍是固定法定日期。
+	// 本地只预测元旦、端午和春节。
 	wantRest := map[string]string{
 		"2026-01-01": "元旦", "2026-01-02": "元旦", "2026-01-03": "元旦",
 		"2026-02-15": "春节", "2026-02-16": "春节", "2026-02-17": "春节",
 		"2026-02-18": "春节", "2026-02-19": "春节", "2026-02-20": "春节",
 		"2026-02-21": "春节", "2026-02-22": "春节", "2026-02-23": "春节",
-		"2026-05-01": "劳动节", "2026-05-02": "劳动节",
 		"2026-06-19": "端午节", "2026-06-20": "端午节", "2026-06-21": "端午节",
-		"2026-10-01": "国庆节", "2026-10-02": "国庆节", "2026-10-03": "国庆节",
 
 		"2027-01-01": "元旦", "2027-01-02": "元旦", "2027-01-03": "元旦",
 		"2027-02-05": "春节", "2027-02-06": "春节", "2027-02-07": "春节",
 		"2027-02-08": "春节", "2027-02-09": "春节", "2027-02-10": "春节",
 		"2027-02-11": "春节", "2027-02-12": "春节", "2027-02-13": "春节",
-		"2027-05-01": "劳动节", "2027-05-02": "劳动节",
 		"2027-06-09": "端午节",
-		"2027-10-01": "国庆节", "2027-10-02": "国庆节", "2027-10-03": "国庆节",
 	}
 	wantWork := map[string]string{
 		"2026-01-04": "元旦",
