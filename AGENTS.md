@@ -129,7 +129,8 @@ transform 照常执行；它不替代任何已有语义来源，也应尽量少�
 `~/Library/Application Support/gowork`、Linux/WSL `~/.config/gowork`）；
 缓存（`holiday-cache.json`）在 `os.UserCacheDir()/gowork`（Windows `%LOCALAPPDATA%\gowork`、
 macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
-三者都没有时报错，不猜默认路径。
+三者都没有时报错，不猜默认路径。`config set workspace` 在写入时将非空相对路径按设置时的
+当前目录固化为绝对路径；不改空值，也不影响临时 `-w` 或环境变量。
 
 `config.toml` 分两层：顶层 `workspace` / `indent` / `no_color` / `clear_screen` / `quotes`，
 其余按仪表盘的行分表——`[disk]`（`show` / `warn_gb`）、`[git].show`、`[holiday].show`、
@@ -227,11 +228,13 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
 - `clone.IsURL` 与 git 的识别范围对齐：`http/https/ssh/git/ftp/ftps`、`git+ssh://`、
   `ssh+git://`、`file://`，以及 `[user@]host:path` 的 scp 形式；单字母主机
   （`C:\x`、`C:/x`）按盘符处理，不算地址；裸域名不算地址。
-- `clone.repoName`：去掉结尾 `/` 与 `.git`，scp 形式先按最后一个冒号切出路径，再取最后一段。
-- `clone.validRepoName` 拒绝空、`.`、`..` 与 `/\:*?"<>|`，避免写出工作区。
+- `clone.repoName` 保留原始路径里的 Unicode 和百分号拼写，去掉结尾 `/` 与 `.git`。HTTP(S) 和 FTP(S) 忽略查询串与片段；`file://`、`git://` 和 SSH 系地址按 Git 路径取名。scp 的分隔冒号在主机之后，方括号内的 IPv6 冒号属于主机。
+- `clone.validRepoName` 拒绝空、`.`、`..`、`/\:*?"<>|` 与控制字符，避免写出工作区。
 - 目标目录已存在则直接进入（幂等），不提示、不重复克隆。
-- 需要克隆时先清屏，打印地址与目标（`Renderer.CloneNotice`），再 `git clone` 直连
+- 需要克隆时先清屏，打印地址与目标（`Renderer.CloneNotice`），再 `git clone --` 直连
   stdin/stdout/stderr，让进度条、SSH 与凭据提示正常工作；失败报 `克隆失败：<地址>`，退出码 1。
+  `clone.DisplayURL` 给 gowork 自建提示与项目冲突错误脱敏（包括 URL userinfo、query、fragment
+  与 scp 登录名）；git 则收到原值，其原始输出不受 gowork 过滤。
 
 ### 仪表盘
 
@@ -359,7 +362,9 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
   会在进入函数前丢掉 `--`。这些属于取舍，不要为了“像原生函数”再改回 `param` 块。
   用 `Start-Process -NoNewWindow -Wait -PassThru` 让子进程直接接管控制台，
   绕开 PowerShell 输出管线，ANSI 颜色不会被 `$PSStyle.OutputRendering` 抹掉；
-  参数逐个人工加引号后再拼命令行；从 `--cwd-file` 读取目标并 `Set-Location`；
+  `-Wait` 不能省：Windows PowerShell 5.1 下只用 `-PassThru` 时 `ExitCode` 恒为 `$null`，
+  退出码会丢（不要改成 `WaitForExit()`）；
+  参数逐个按 Windows argv 规则编码：引号前与结尾的反斜杠成对扩展；从 `--cwd-file` 读取目标并 `Set-Location`；
   找不到二进制时 `Write-Error` 并把 `$LASTEXITCODE` 设为 127。
   模板（含注释与提示语）必须保持纯 ASCII，原因见坑 1。
 - 二进制查找：`GOWORK_BIN` 优先，否则 PATH 上的 `gowork`。
@@ -387,16 +392,20 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
   `~/.bash_profile`）、fish `${XDG_CONFIG_HOME:-~/.config}/fish/config.fish`、sh/dash `~/.profile`；
   写入的 hook 分别是 `init zsh` / `init sh` / `init fish`。zsh 用 `init zsh` 才有补全。
   识别不了就只打印手动步骤。写入的配置命令以 `# >>> gowork installer >>>` 标记；已有标记时
-  不重复追加，只检查这些配置命令里的 hook 是否匹配当前 shell。目录已在 `$PATH` 或 rc 里出现时不重复
-  追加；写入前 `mkdir -p` 父目录。
+  不重复追加配置块；换安装目录会更新最后一个管理块的 PATH，即使 hook 无需升级。
+  缺少管理 PATH 时，检查 `$PATH` 目录项和 rc 中独立的 PATH 命令；注释和相似目录名不算命中。
+  写入前 `mkdir -p` 父目录。
+  fish 用 `fish_add_path --path --move` 把安装目录移到最前。标记不成对时保留原文件，不参与改写或去重。
   配置命令里的 hook 与当前 shell 不匹配时（如 zsh 里还是 `init sh`），会询问是否换成匹配
   的形式（默认换，从 `/dev/tty` 读输入；打不开终端按默认换）。替换只发生在这些配置命令内，
   文件其它内容不动。
-  有多个配置命令时，默认不去重，只改最后一个（只有最后一个 hook 生效）。先问是否去重
+  有多个配置命令时，默认不去重，只改最后一个。先问是否去重
   （默认不去重，只删前面的，不动最后一个），再单独问是否把最后一个换成匹配当前 shell（默认换）；两步独立。
 - 升级配置命令：`hook_kind_for_shell` / `block_hook_kind`（最后一个配置命令的类型）/
-  `block_count` / `block_has_path` / `block_has_hook` / `confirm_action`（默认同意）/
-  `confirm_action_no`（默认拒绝）/ `rewrite_last_block` / `dedupe_blocks`。
+  `block_count` / `block_has_path` / `block_has_hook` / `last_block_path` / `rc_has_path` /
+  `confirm_action`（默认同意）/ `confirm_action_no`（默认拒绝）/ `rewrite_last_block` /
+  `dedupe_blocks`。读取与改写共用 `scan_rc`（awk 精确匹配已知命令，拒绝不成对的标记），
+  `update_blocks` 负责临时文件 + 覆盖写以保留权限与 inode。
   `rewrite_last_block` 只改最后一个配置命令；`dedupe_blocks` 保留最后一个并删除前面的重复项。
   `curl | sh` 时 stdin 是管道，所以 prompt 必须读 `/dev/tty`，不能直接 `read` 标准输入。
   去重提示默认不去重；最后一个是否替换的提示默认换，两个问题独立。
@@ -459,6 +468,8 @@ go test ./...
     `_comps[work] == _gowork`；没装 zsh 就 skip。
   - PowerShell 检查写临时文件（UTF-8 带 BOM），**不能走 stdin**（见坑 1）。
   - `TestCheckPowerShellDetectsError` 用坏脚本确认检查不是空转。
+  - `TestPowerShellAcceptsNativeArgs` 在 Windows PowerShell 5.1 与 pwsh 中用 Go 测试二进制捕获真实
+    argv，覆盖尾部反斜杠、空参数和内嵌引号（不是借用 cmd.exe 解析）。
 - `internal/cli/complete_test.go`：`writeProjectNames` 的输出顺序（最近修改在前）、
   隐藏目录/文件跳过、工作区不存在时无输出；`completeSubcommand` 的用法错误与
   环境变量指定工作区后的成功路径；`TestRunSubcommand` 钉住子命令前的普通选项可用、
@@ -559,7 +570,9 @@ go test ./...
    无论写在子命令前后都会报错，而不是被丢掉；`work init` / `work complete` /
    `work prepare` / `work config` 里的名字是项目名。
 9. **PowerShell 输出管线会吞 ANSI**。必须用 `Start-Process -NoNewWindow` 让子进程直接写主机；
-   也因此 `$x = work` 捕获不到仪表盘（这是预期行为）。
+   也因此 `$x = work` 捕获不到仪表盘（这是预期行为）。`-Wait` 不能省：Windows PowerShell 5.1
+   下只用 `-PassThru`（或改调 `WaitForExit()`）时 `ExitCode` 恒为 `$null`，退出码会丢；
+   代价是它也会等后代进程，将来若让 gowork 起后台子进程需重新评估。
 10. **沙箱内跑测试会假失败**。凡是起 `git` 子进程或依赖临时目录权限的用例，都要在沙箱外执行。
 11. **`go test` 不汇总 skip**。本地缺 shell 时会静默跳过；CI 用前置检查 + gotestsum 解决。
 12. **`install.ps1` 不能用 `exit`**。`irm | iex` 在当前会话执行，`exit` 会关终端；用 `throw`。

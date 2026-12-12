@@ -160,15 +160,27 @@ curl -fsSL https://raw.githubusercontent.com/CosmicHz/gowork/main/install.sh | s
 
 1. 下载**最新正式 release** 的预编译二进制（没有正式版时自动改用最新发布版本），并用 release 里的 `checksums.txt` 校验 sha256；
 2. 装进用户目录；
-3. 把该目录加入用户 PATH，并把 `work` 集成写进当前 shell 的配置。
+3. 把该目录加入用户 PATH（若未曾加入），并把 `work` 集成写进当前 shell 的配置。
 
 Windows 上脚本还会把 `work` 命令直接加载到当前 PowerShell 会话。macOS / Linux 的脚本运行在子 shell 里，改不了父 shell，但脚本会给出手动加载 `work` 的命令，粘贴到当前终端即可立即使用 `work`。
 
-重复执行会覆盖升级，已配置过的 PATH 与 shell 集成不会重复追加。如果已有配置命令里的
-shell 集成命令与当前 shell 不匹配（例如 zsh 里还是 `init sh`），脚本会询问是否换成匹配当前
-shell 的形式（默认换；没有可交互终端时也按默认处理）。如果配置里有多个 gowork 配置命令，
-默认只处理最后一个（因为只有最后一个生效）。先问是否去重（只删前面的，不动最后一个），
+重复执行会覆盖升级，已配置过的 PATH 与 shell 集成不会重复追加。
+
+如果已有配置命令里的 shell 集成命令与当前 shell 不匹配（例如 zsh 里还是 `init sh`），
+脚本会询问是否换成匹配当前 shell 的形式（默认换，没有可交互终端时也按默认处理）。
+如果配置文件中包含多个 gowork 配置命令，默认只处理最后一个，此时脚本会先问是否去重，
 再问是否把最后一个换成匹配当前 shell 的形式。
+
+配置命令包裹在 `# >>> gowork installer >>>` 标记里，如：
+
+```bash
+# >>> gowork installer >>>
+export PATH='/home/you/.local/bin':"$PATH" # 目录已在 PATH 里时无此行
+eval "$(gowork init zsh)"
+# <<< gowork installer <<<
+```
+
+想撤销时删掉整块即可；首尾注释标记不成对时，脚本保留原文件并提示检查。
 
 #### 带参数运行
 
@@ -204,10 +216,10 @@ rm install.sh
 | --- | --- |
 | zsh | `~/.zshrc` |
 | bash | `~/.bashrc`（macOS 为 `~/.bash_profile`） |
-| fish | `~/.config/fish/config.fish` |
+| fish | `${XDG_CONFIG_HOME:-~/.config}/fish/config.fish` |
+| sh / dash | `~/.profile` |
 | Windows | 用户 PATH + `$PROFILE` |
 
-追加的内容包在 `# >>> gowork installer >>>` 标记里，想撤销时删掉整块即可。
 预编译产物覆盖 Windows / macOS / Linux 的 amd64 与 arm64；其他平台或想从源码构建，
 见[从源码构建](#从源码构建两种方式)。
 
@@ -393,7 +405,7 @@ printf "workspace = '%s/Projects'\n" "$HOME" > ~/.config/gowork/config.toml
 
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
-| `workspace` | 无 | 工作区根目录；命令行与环境变量优先 |
+| `workspace` | 无 | 工作区根目录；命令行与环境变量优先。`gowork config set workspace` 会把非空相对路径按设置时的当前目录存为绝对路径；临时 `-w` 的相对路径仍按当次运行的当前目录解释 |
 | `indent` | `3` | 左侧缩进空格数，最小 3；`--indent` 优先 |
 | `no_color` | `false` | 禁用颜色；`--no-color` 优先 |
 | `clear_screen` | `true` | 是否清屏（仅真实终端） |
@@ -579,13 +591,15 @@ Windows 的 `work` 同时接受上表列出的 PowerShell 风格和 getopt 风�
 
 识别为地址后，按下面的规则落到本地：
 
-- 本地目录名 = 地址最后一段路径去掉 `.git`；scp 形式先按冒号切出路径部分。
+- 本地目录名取路径的最后一段，去掉末尾的 `.git`。HTTP 地址不计查询串和片段；`file://` 和 SSH 地址按 Git 路径取名，例如 `file:///srv/repo.git#旧版` 对应目录 `repo.git#旧版`。
+- scp 写法支持方括号里的 IPv6 主机，例如 `work 'git@[::1]:team/app.git'` 会克隆到 `app`。
 - 名称非法（空、`.`、`..`，或含路径分隔符与通配符）时报 `无法从地址推断仓库名`，
   **不会**跑到工作区外面去写。
 - **目录已存在则静默直接进入**，不重复克隆——所以重复执行是幂等的。
 - 需要克隆时：先清屏，打印地址与目标，然后 git 直连控制台（进度条、SSH 与凭据提示都正常）。
   成功后重新扫描工作区，仪表盘会把新仓库排到「最近活跃」第 1 位。
-  失败时报 `克隆失败：<地址>`，退出码 1，git 的原始输出保留在屏幕上。
+  失败时报 `克隆失败：<地址>`，退出码 1。gowork 自己的提示和错误不显示 URL 的登录信息、
+  查询串或片段；git 仍收到原始地址，git 的输出直接显示在终端。
 
 ### 节假日
 
@@ -738,6 +752,7 @@ gowork 会把目标目录写进 `--cwd-file` 指定的临时文件，由 shell �
 - `powershell`：函数用 `Start-Process -NoNewWindow` 让 `gowork.exe` 直接接管当前控制台。
   这样绕开了 PowerShell 的输出管线，ANSI 颜色不会被 `$PSStyle.OutputRendering` 抹掉；
   输出直接落在主机上、不进管道，所以 `$x = work` 捕获不到仪表盘。
+  路径末尾的反斜杠（如 `work -Workspace 'C:\'`）会原样传给二进制。
   生成的代码保持纯 ASCII：pwsh 会按控制台代码页解码 `gowork init powershell` 的管道输出，
   中文在 GBK 环境下会被解坏并吞掉换行。
 - `sh` 与 `fish`：gowork 是直接调用的（不接管道、不做命令替换），这样一来它的 stdout 才是真终端，因此清屏、窗口标题和颜色才会生效。
