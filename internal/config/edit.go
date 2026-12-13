@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+
+	"gowork/internal/fileutil"
 )
 
 // ErrWrite 表示配置文件本身写不进去；键或值不合法时不会带这个标记。
@@ -405,7 +407,7 @@ func configFromMap(m map[string]any) (Config, error) {
 	return decodeConfig(raw)
 }
 
-// writeFile 把已校验的字节写回配置文件。先写临时文件再改名，避免中断时留下半个文件；
+// writeFile 把已校验的字节写回配置文件：原子替换，避免中断时留下半个文件；
 // 内容为空（所有项都 unset 过）时直接删掉文件。
 func writeFile(path string, raw []byte) error {
 	if len(raw) == 0 {
@@ -414,25 +416,7 @@ func writeFile(path string, raw []byte) error {
 		}
 		return nil
 	}
-
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".config-*.toml")
-	if err != nil {
-		return fmt.Errorf("%w：%v", ErrWrite, err)
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName) // 改名成功后这次删除会因为文件不存在而失败，忽略即可
-
-	if _, err := tmp.Write(raw); err != nil {
-		tmp.Close()
-		return fmt.Errorf("%w：%v", ErrWrite, err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("%w：%v", ErrWrite, err)
-	}
-	if err := os.Chmod(tmpName, 0o644); err != nil {
-		return fmt.Errorf("%w：%v", ErrWrite, err)
-	}
-	if err := os.Rename(tmpName, path); err != nil {
+	if err := fileutil.WriteFileAtomic(path, raw, 0o644); err != nil {
 		return fmt.Errorf("%w：%v", ErrWrite, err)
 	}
 	return nil

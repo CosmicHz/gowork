@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"gowork/internal/config"
+	"gowork/internal/fileutil"
 )
 
 const holidayAPI = "https://uapis.cn/api/v1/misc/holiday-calendar"
@@ -669,7 +670,7 @@ func writeCache(source string, events []cachedHolidayEvent, now time.Time) error
 	})
 }
 
-// saveCache 直接写出缓存结构，供复用过期缓存时刷新时间戳。
+// saveCache 把缓存写入磁盘，供复用过期缓存时刷新时间戳。
 func saveCache(c holidayCache) error {
 	path, err := cachePath()
 	if err != nil {
@@ -679,7 +680,7 @@ func saveCache(c holidayCache) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, raw, 0o644)
+	return fileutil.WriteFileAtomic(path, raw, 0o600)
 }
 
 func cachePath() (string, error) {

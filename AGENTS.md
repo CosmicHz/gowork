@@ -49,6 +49,7 @@ internal/
   cli/                 参数解析、索引短选项校验（checkIndexArgs）、编排（Main / Run）、init / complete / prepare / config 子命令
   config/              工作区优先级、配置文件、缓存目录；平台相关的提示文案
   console/             控制台唯一出口：stdout/stderr、ANSI 颜色与调色板、清屏、窗口标题、失败退出
+  fileutil/            用户文件的原子替换写入（WriteFileAtomic；Windows 上目标被占用时短暂重试）
   project/             List、Resolve、IndexPattern、prefixMatches、GitInfo
   render/              仪表盘布局、row / rule / printRecent、宽度计算与截断
   holiday/             接口请求、事件整理与挑选、缓存、节日图标、"节日"行文案
@@ -160,7 +161,7 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
 显式加 `-f` / `--force` 或 `-y` / `--yes` 时跳过终端检查与确认，直接删除。
 参数由 `unsetConfig` 手写解析，开关可写在 `--all` 前后；跳过开关只对 `--all` 有效。
 `Config.Validate` 拒绝 NaN / ±Inf，否则比较全部落空，还会写出读不回来的 TOML。
-写盘走临时文件 + rename；整份文件被删空（所有键都 `unset`）时删除文件。
+写盘走 `fileutil.WriteFileAtomic`（临时文件 + 替换）；整份文件被删空（所有键都 `unset`）时删除文件。
 写盘失败包 `ErrWrite`，CLI 据此退出 1，其余错误退出 2。
 `config` 的取值可能长得像索引（如负数），所以 `runSubcommand` 不对它做子命令后的
 选项解析，避免误报「不能指定项目」。
@@ -477,6 +478,9 @@ go test ./...
   shell 注入内部参数后 `complete` / `init` / `prepare` 按项目名处理。
 - `internal/cli/prepare_test.go`：`prepare` 带多余参数报错；缓存充足时走完
   `runSubcommand` 分发并输出「仍然可用」（缓存目录用环境变量指到临时目录）。
+- `internal/fileutil/fileutil_test.go`：`WriteFileAtomic` 覆盖已有文件与新建文件，
+  校验内容、权限（POSIX）与临时文件已清理；`replace_windows_test.go` 钉住
+  Windows 读者占用时先重试、持续占用时失败。
 - `internal/config/edit_test.go` + `internal/cli/config_test.go`：`set` 的类型解析、
   保留其它键与未知键、首次创建写出带注释模板、`set` 整份重写不保留手写注释、
   越界与未知键报错、修掉已有的非法值、`unset` 清空表并在文件删空时删文件、
