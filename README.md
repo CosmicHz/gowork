@@ -479,6 +479,17 @@ gowork config path                     # 配置文件位置
 | `work -IndentSize 5 my-app` | 左侧缩进改为 5（默认 3，最小 3） |
 | `work -Workspace D:\code my-app` | 本次改用它作为工作区 |
 
+### 子命令一览
+
+子命令只在直接运行 `gowork` 时生效，经 `work` 调用时会被当作项目名。
+
+| 子命令 | 作用 |
+| --- | --- |
+| `gowork init <shell>` | 输出 shell 集成代码（`powershell`、`zsh`、`sh`、`fish`） |
+| `gowork complete <kind>` | 输出补全候选，目前只有 `projects`，供 zsh 补全使用 |
+| `gowork prepare` | 检查节假日缓存，快过期时提前抓取 |
+| `gowork config <action>` | 查看或修改配置；`gowork config help` 有完整用法 |
+
 ### 选项一览
 
 #### 项目选择器
@@ -558,11 +569,6 @@ Windows 的 `work` 同时接受上表列出的 PowerShell 风格和 getopt 风�
 要按名字进入请写完整名，如 `work ./-1-app`。
 
 如果的确出现这种情况，仪表盘下方会给出提示。
-
-### 子命令与目录同名
-
-`gowork init <shell>`（输出 shell 集成代码）、`gowork complete projects`（供补全使用的内部子命令）与 `gowork prepare`（提前检查并更新节假日缓存）都只在直接运行 `gowork` 时生效。shell 函数会注入一个内部标记，标记存在时所有子命令都不生效，所以 `work init` / `work complete` / `work prepare` 里的名字是项目名。
-工作区里若真有名为 `init`、`complete` 或 `prepare` 的目录，`work init` / `work complete` / `work prepare` 会直接进入它。
 
 ### 选项名与目录同名
 
@@ -673,15 +679,14 @@ days = 3            # 可选，默认 1，按连续日期展开
 | --- | --- |
 | 0 | 成功（并写入目标目录，shell 函数据此 `Set-Location` / `cd`） |
 | 1 | 业务错误：目录不存在、索引越界、克隆失败、未配置工作区、推断不出仓库名、配置文件损坏、`gowork prepare` 抓取失败 |
-| 2 | 参数错误，例如 `--indent` 小于 3、`init` 指定了不支持的 shell。各 shell 一致 |
+| 2 | 参数错误，例如未知子命令、`--indent` 小于 3、`init` 指定了不支持的 shell |
 
 失败时统一**不切换目录**，错误写到 stderr（终端下为红字）。解析阶段的失败不清屏（保留现场），
 克隆失败时屏幕已清（因为要显示克隆过程）。
 
-### 直接调用可执行文件
+### 对可执行文件使用目标选择器
 
-构建出来的可执行文件（Windows 是 `bin\gowork.exe`，macOS / Linux 是 `bin/gowork`）可以单独跑，
-只是不会切换目录，调试时有用：
+进入项目应当使用 `work` 命令，而不是 `gowork`。直接写项目名（如 `gowork my-app`）会被当作子命令而报错。改用其它目标选择器，如 `gowork --project=my-app`、`gowork -1` 或 `gowork --recent 1`，程序仍会像 `work` 命令一样解析项目名并展示仪表盘。与使用 `work` 命令不同，**这样做不会进行任何实际的目录切换。**
 
 ```powershell
 .\bin\gowork.exe --workspace C:\Projects --project my-app --no-color

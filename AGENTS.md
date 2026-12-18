@@ -16,7 +16,7 @@
 
 为什么必须有 shell 侧：子进程改不了父进程的工作目录。gowork 把目标目录写进
 `--cwd-file` 指向的临时文件，shell 函数读出来再 `cd` / `Set-Location`。
-二进制单独运行时一切逻辑照常，只是不会切目录。
+二进制单独运行时不会切目录；位置参数只用于子命令，项目通过选项指定。
 
 ## 一次运行的完整链路
 
@@ -39,7 +39,7 @@
 `work prepare` / `work config` 是**项目名**。
 直接运行时选项可以写在子命令前面（如 `gowork -n init sh`），但子命令前后都不能指定项目：
 `--project` / `--recent` / `-N` 会直接报错，不会静默丢掉。子命令必须是第一个位置参数，
-所以 `gowork my-app init` 不会当成子命令，`gowork --project init` 里的 init 只是项目名。
+所以 `gowork my-app init` 报 `my-app` 是未知子命令，`gowork --project init` 里的 init 只是项目名。
 
 ## 目录结构
 
@@ -195,8 +195,8 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
   提示按“可能是笔误”给出正确写法；选项的值（`-p -12`、`-ni -12`）不参与判断。
 - `--recent N` 与 `-N`（1–9）等价；`Project` 仍用 `-N` 字符串表示索引，交给
   `project.Resolve` 处理，因此同名/同前缀提示不受影响。
-  `--project`、`--recent`、`-N` 都是项目选择器，同时出现、或再直接写项目名时报错；
-  提示按“多写了”与“这次同时用了 X 和 Y”两类措辞分别给出。
+  `--project`、`--recent`、`-N` 互斥；`work` 的位置项目名也与这些选择器互斥。
+  直接运行 `gowork` 时，未被分发的位置参数由 `parseWith` 报为未知子命令（退出 2）；`-h` 优先。
 - pflag 默认 interspersed：`work my-app -n` 与 `work -n my-app` 等价，不需要额外的
   重排；未知选项会在原位置报错，而不是被吞掉。
 - 短选项：`-p` / `-i` / `-w` / `-c` / `-n` / `-h` 与 `-1`…`-9`。布尔项可组合
@@ -207,15 +207,15 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
   不走 `flag.PrintDefaults` / `pflag.FlagUsages`；`-h` / `--help` 置位 `Options.Help`，
   `Main` 把帮助写 stdout 并以 0 退出，所以 `gowork -h | less` 可用。`help` 注册成普通
   bool 选项，避免 `ErrHelp` 经 `fs.Output()` 把 Usage 写到 stderr。`cwd-file` 是内部选项，不列在帮助里。
-  子命令段只在直接运行 `gowork -h` 时输出：`InvokeByShell` 扫描 `--` 之前的参数里
-  有没有 `--__i-am-a-shell-function`，`work -h` 里子命令本来就用不了，
-  列出来只会误导。
-- `--` 之后的参数都按项目名处理；gowork 只接受一个项目名。多写直接报错并列出多写的部分。
+  `gowork -h` 列出子命令，`work -h` 则列出位置项目名。`InvokeByShell` 通过 `--` 之前的
+  `--__i-am-a-shell-function` 标记区分两种调用。
+- `work` 只接受一个位置项目名，`--` 之后的位置参数也按项目名处理；多写会列出多写的部分。
+  直接运行 `gowork` 时，`--` 之后的位置参数仍报未知子命令，不会进入项目。
   项目名是否来自 `--` 用 `fs.ArgsLenAtDash() == 0` 判断（值为 0 说明终止符后面
   紧跟着项目名；`--workspace --` 里的 `--` 是值，pflag 不会记 dash）。
   `Run` 改用 `project.ResolveWithoutIndex`：仍做完整名/前缀匹配，但不把 `-N` 当索引，
   所以 `work -- -1` 是进入名为 `-1` 的项目。PowerShell 会在进入函数前丢掉 `--`，
-  该写法只在直接调用二进制或 POSIX shell 中可用；pwsh 用 `./-1`。
+  该写法只在 POSIX shell 中可用；pwsh 用 `work ./-1`，直接运行用 `gowork --project=./-1`。
 - `cli.optionCollisionWarnings` 汇总选项名与工作区目录同名的歧义
   （如 `-n`、`-p`、`--no-color`）。只对 `fs.Visit` 实际解析到的选项
   提示；项目名之后的选项也会算，`--` 之后的不算。`optionToken` /
@@ -454,7 +454,8 @@ go test ./...
   `internal/testnet` 会扫描 `internal/` 与 `cmd/`，新增测试包若没接封锁会直接报错。
   只覆盖走默认 Transport 的请求，`git` 子进程与裸 socket 不在范围内。
 - **在沙箱外跑测试**：沙箱内 `git` 子进程受限，`TestGitInfo` 等会假失败。
-- `internal/cli/cli_test.go` 的 `TestOptionsAfterProjectAreParsed` 钉住项目名后的选项：
+- `internal/cli/cli_test.go` 的 `TestParseRejectsDirectPositionals` 钉住直接调用时的位置参数限制；
+  `TestParseDirectProjectSelection` 验证无参和显式选择器。`TestOptionsAfterProjectAreParsed` 钉住 `work` 项目名后的选项：
   项目名之后的 `-n` 必须生效。`TestParseRejectsProjectWithTargetFlag` 钉住
   项目名与 `--project` / `--recent` / `-N` 的冲突；
   `TestParseRejectsMultipleProjects` 钉住“只能指定一个项目”，且 `-h` 优先于该校验。
@@ -566,8 +567,8 @@ go test ./...
    `NoOptDefVal`；`-10` 及以上和 `-12` 这种两位数是陷阱（会被拆成两个短选项），
    由 `cli.checkIndexArgs` 在解析前拦下，提示改用 `--recent N`。
    解析阶段的 `project.Resolve` 仍按索引优先，因此工作区里真有同名目录时只提示、
-   不改变行为；`./-1` 是精确写法，直接二进制或 POSIX shell 也可以用 `-- -1`
-   （PowerShell 会丢掉 `--`，pwsh 用 `./-1`）。
+   不改变行为；`./-1` 是精确写法，POSIX shell 中也可以用 `work -- -1`
+   （PowerShell 会丢掉 `--`；直接调用二进制时用 `--project=./-1`）。
 8. **子命令只在直接运行时生效**（`init`、`complete`、`prepare`、`config`），且必须是第一个位置参数。
    shell 函数注入 `--__i-am-a-shell-function`，`runSubcommand` 看到标记就直接
    放弃所有子命令。子命令前可以写普通选项（如 `-n`），但 `--project` / `--recent` / `-N`
@@ -629,8 +630,8 @@ go test ./...
 - 改渲染：`internal/render/render_test.go` 覆盖文案与宽度；注意清屏顺序和 tty 门控。
   默认值统一走 `render.DefaultOptions()` + `config.Default*` / `config.Min*`，不要在 render 里复制常量。
 - 改入口或新增子命令：`cmd/gowork/main.go` 只做转发，逻辑落在 `internal/cli`；
-  子命令统一在 `runSubcommand` 里用 `findSubcommand` 定位（`Main` 只调用它）：跳过选项取值、
-  取第一个位置参数；子命令前的普通选项会被解析，项目选择器会报错。shell 函数会注入
+  `runSubcommand` 用 `findSubcommand` 定位第一个位置参数（跳过选项及其取值），再从
+  `subcommandHandlers` 查找处理函数。子命令前的普通选项会被解析，项目选择器会报错。shell 函数会注入
   `--__i-am-a-shell-function`；`runSubcommand` 看到标记就忽略所有子命令，
   所以 `work <名字>` 永远到不了子命令——这是刻意的：
   加子命令默认不需要改 shell 模板。只有当子命令必须能通过 `work` 调用时，才要改所有

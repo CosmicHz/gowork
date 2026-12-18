@@ -19,6 +19,11 @@ func parseForTest(t *testing.T, args []string, cfg config.Config) (Options, erro
 	return parseWith(fs, args, cfg)
 }
 
+func parseShellForTest(t *testing.T, args []string, cfg config.Config) (Options, error) {
+	t.Helper()
+	return parseForTest(t, append([]string{"--" + shellMarker}, args...), cfg)
+}
+
 // testFlagSet 返回只用于读取选项元数据的 FlagSet；绑定变量不参与断言。
 func testFlagSet(t *testing.T, cfg config.Config) *pflag.FlagSet {
 	t.Helper()
@@ -29,9 +34,45 @@ func testFlagSet(t *testing.T, cfg config.Config) *pflag.FlagSet {
 	return fs
 }
 
+func TestParseRejectsDirectPositionals(t *testing.T) {
+	for _, args := range [][]string{
+		{"bot"}, {"bot", "init"}, {"-n", "bot"}, {"--", "bot"},
+		{"--project=app", "bot"}, {"--recent", "2", "bot"}, {"-1", "bot"},
+	} {
+		_, err := Parse(args, config.DefaultConfig())
+		if err == nil || !strings.Contains(err.Error(), `未知子命令："bot"`) {
+			t.Errorf("直接运行 %v 应将 bot 报为未知子命令，得到 %v", args, err)
+		}
+	}
+}
+
+func TestParseDirectProjectSelection(t *testing.T) {
+	for _, c := range []struct {
+		args    []string
+		project string
+	}{
+		{nil, ""},
+		{[]string{"--project=bot"}, "bot"},
+		{[]string{"--project", "init"}, "init"},
+		{[]string{"--project=./-1"}, "./-1"},
+		{[]string{"--recent", "2"}, "-2"},
+		{[]string{"-1"}, "-1"},
+	} {
+		o, err := Parse(c.args, config.DefaultConfig())
+		if err != nil || o.Project != c.project {
+			t.Errorf("直接运行 %v 得到项目 %q，错误 %v；想要项目 %q", c.args, o.Project, err, c.project)
+		}
+	}
+}
+
 func TestParseRedactsRepositoryInProjectErrors(t *testing.T) {
 	const raw = "https://fixture-user:fixture-pass@example.invalid/org/repo.git?fixture-query#fixture-fragment"
-	for _, args := range [][]string{{"other", raw}, {raw, "-1"}} {
+	for _, args := range [][]string{
+		{raw},
+		{"--project=app", raw},
+		{"--" + shellMarker, "other", raw},
+		{"--" + shellMarker, raw, "-1"},
+	} {
 		_, err := parseForTest(t, args, config.DefaultConfig())
 		if err == nil || strings.Contains(err.Error(), "fixture-") || !strings.Contains(err.Error(), "https://example.invalid/org/repo.git") {
 			t.Errorf("错误未正确脱敏：%v", err)
@@ -43,7 +84,7 @@ func TestParseUsesConfigDefaults(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.Indent = 5
 	cfg.NoColor = true
-	o, err := parseForTest(t, []string{"my-app"}, cfg)
+	o, err := parseForTest(t, []string{"--project", "my-app"}, cfg)
 	if err != nil {
 		t.Fatalf("解析失败：%v", err)
 	}
@@ -136,7 +177,7 @@ func TestParseMarksProjectAfterTerminator(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			o, err := parseForTest(t, c.args, config.DefaultConfig())
+			o, err := parseShellForTest(t, c.args, config.DefaultConfig())
 			if err != nil {
 				t.Fatalf("解析失败：%v", err)
 			}
@@ -187,7 +228,7 @@ func TestParseShorthandForms(t *testing.T) {
 }
 
 func TestShorthandValueAfterProject(t *testing.T) {
-	o, err := parseForTest(t, []string{"my-app", "-i", "5"}, config.DefaultConfig())
+	o, err := parseShellForTest(t, []string{"my-app", "-i", "5"}, config.DefaultConfig())
 	if err != nil {
 		t.Fatalf("解析失败：%v", err)
 	}
@@ -305,7 +346,7 @@ func TestOptionCollisionWarnings(t *testing.T) {
 }
 
 func TestOptionsAfterProjectAreParsed(t *testing.T) {
-	o, err := parseForTest(t, []string{"my-app", "-n"}, config.DefaultConfig())
+	o, err := parseShellForTest(t, []string{"my-app", "-n"}, config.DefaultConfig())
 	if err != nil {
 		t.Fatalf("解析失败：%v", err)
 	}
@@ -318,7 +359,7 @@ func TestOptionsAfterProjectAreParsed(t *testing.T) {
 }
 
 func TestParseRejectsUnknownOptionAfterProject(t *testing.T) {
-	if _, err := parseForTest(t, []string{"my-app", "--unknown"}, config.DefaultConfig()); err == nil {
+	if _, err := parseShellForTest(t, []string{"my-app", "--unknown"}, config.DefaultConfig()); err == nil {
 		t.Fatal("项目名之后的未知选项应报错，而不是静默忽略")
 	}
 }
@@ -337,7 +378,7 @@ func TestParseRejectsMultipleProjects(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			_, err := parseForTest(t, c.args, config.DefaultConfig())
+			_, err := parseShellForTest(t, c.args, config.DefaultConfig())
 			if err == nil {
 				t.Fatal("多个项目名应报错")
 			}
@@ -347,17 +388,17 @@ func TestParseRejectsMultipleProjects(t *testing.T) {
 		})
 	}
 
-	// 单个项目名不受影响。
-	o, err := parseForTest(t, []string{"my-app"}, config.DefaultConfig())
+	// 子命令名经 work 调用仍是普通项目名。
+	o, err := parseShellForTest(t, []string{"init"}, config.DefaultConfig())
 	if err != nil {
 		t.Fatalf("单个项目名不该报错：%v", err)
 	}
-	if o.Project != "my-app" {
-		t.Errorf("项目名 = %q，想要 my-app", o.Project)
+	if o.Project != "init" {
+		t.Errorf("项目名 = %q，想要 init", o.Project)
 	}
 
 	// 帮助优先于项目名校验。
-	o, err = parseForTest(t, []string{"-h", "my-app", "other"}, config.DefaultConfig())
+	o, err = parseShellForTest(t, []string{"-h", "my-app", "other"}, config.DefaultConfig())
 	if err != nil {
 		t.Fatalf("带 -h 时不该报错：%v", err)
 	}
@@ -380,7 +421,7 @@ func TestParseRejectsProjectWithTargetFlag(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			_, err := parseForTest(t, c.args, config.DefaultConfig())
+			_, err := parseShellForTest(t, c.args, config.DefaultConfig())
 			if err == nil {
 				t.Fatal("项目名与其它项目选择器同时出现应报错")
 			}
@@ -402,7 +443,7 @@ func TestParseRejectsTwoTargetFlags(t *testing.T) {
 }
 
 func TestParseRecordsRawArgsAndUsedFlags(t *testing.T) {
-	raw := []string{"-n", "--indent", "5", "my-app"}
+	raw := []string{"-n", "--indent", "5", "--project", "my-app"}
 	o, err := parseForTest(t, raw, config.DefaultConfig())
 	if err != nil {
 		t.Fatalf("解析失败：%v", err)
@@ -415,7 +456,7 @@ func TestParseRecordsRawArgsAndUsedFlags(t *testing.T) {
 	}
 
 	// 项目名之后的 -n 由 pflag 的 interspersed 解析。
-	o, err = parseForTest(t, []string{"my-app", "-n"}, config.DefaultConfig())
+	o, err = parseShellForTest(t, []string{"my-app", "-n"}, config.DefaultConfig())
 	if err != nil {
 		t.Fatalf("解析失败：%v", err)
 	}
@@ -437,19 +478,11 @@ func TestParseIndexShorthand(t *testing.T) {
 		{"第一个", []string{"-1"}, "-1", 1},
 		{"第九个", []string{"-9"}, "-9", 9},
 		{"与布尔组合", []string{"-n1"}, "-1", 1},
-		{"项目名之后", []string{"my-app", "-1"}, "", 0},
 	}
 
 	for _, c := range cases {
 		t.Run(c.desc, func(t *testing.T) {
 			o, err := parseForTest(t, c.args, config.DefaultConfig())
-			if c.project == "" {
-				// 项目名与索引同时出现属于冲突，单独在上面的用例里覆盖。
-				if err == nil {
-					t.Fatal("项目名与索引同时出现应报错")
-				}
-				return
-			}
 			if err != nil {
 				t.Fatalf("解析失败：%v", err)
 			}
@@ -529,6 +562,7 @@ func TestParseHelp(t *testing.T) {
 		// 帮助优先：冲突参数与越界值都不该挡住帮助。
 		{"-h", "--project", "x", "--recent", "2"},
 		{"-h", "--indent", "1"},
+		{"-h", "bot"},
 	}
 	for _, args := range cases {
 		o, err := parseForTest(t, args, config.DefaultConfig())
@@ -552,6 +586,9 @@ func TestHelpHidesSubcommandsWhenShellInvoked(t *testing.T) {
 		if strings.Contains(got, unwanted) {
 			t.Errorf("经 shell 调用时帮助不该包含 %q\n%s", unwanted, got)
 		}
+	}
+	if !strings.HasPrefix(got, "用法: work [选项] [项目]\n") {
+		t.Errorf("work 的用法应列出位置项目名\n%s", got)
 	}
 	if !strings.Contains(got, "只允许用一种方式指定一个项目") {
 		t.Errorf("项目选择说明应保留\n%s", got)
@@ -584,8 +621,8 @@ func TestHelpOutput(t *testing.T) {
 	got := out.String()
 
 	for _, want := range []string{
-		"用法: gowork [选项] [项目]",
-		"gowork init <SHELL>",
+		"用法: gowork [选项]\n",
+		"gowork [选项] <子命令> [参数]",
 		"-p, --project <PROJECT>",
 		"-1..-9, --recent <N>",
 		"-i, --indent <N>",

@@ -318,8 +318,14 @@ func parseWith(fs *pflag.FlagSet, args []string, cfg config.Config) (Options, er
 		return o, nil
 	}
 
-	// 同一方式写了两次：用户指定了多个项目。
-	if rest := fs.Args(); len(rest) > 1 {
+	// 直接运行时，参数被视为子命令。
+	rest := fs.Args()
+	if len(rest) > 0 && !InvokeByShell(args) {
+		return o, fmt.Errorf("未知子命令：%q。可运行 gowork -h 查看帮助", clone.DisplayURL(rest[0]))
+	}
+
+	// 经 work 调用时，参数被视为项目名。至多指定一个项目。
+	if len(rest) > 1 {
 		extra := make([]string, 0, len(rest)-1)
 		for _, arg := range rest[1:] {
 			extra = append(extra, clone.DisplayURL(arg))
@@ -365,8 +371,8 @@ func Parse(args []string, cfg config.Config) (Options, error) {
 // gowork」。名字刻意取得不可能与工作区目录重名。
 const shellMarker = "__i-am-a-shell-function"
 
-// InvokeByShell 判断是不是 shell 函数发起的调用：用户参数（不含程序名）里
-// 出现 shell 标记就是。`--` 之后是项目名，不再当作选项，所以提前结束。
+// InvokeByShell 判断是不是 shell 函数发起的调用，依据是用户参数里出现 shell 标记。
+// `--` 之后的选项不再解析，所以提前结束。
 func InvokeByShell(args []string) bool {
 	for _, arg := range args {
 		if arg == "--" {
@@ -379,9 +385,18 @@ func InvokeByShell(args []string) bool {
 	return false
 }
 
-// runSubcommand 处理用户参数里的旁路子命令。
-// 经 shell 函数调用时忽略所有子命令；
-// 输出经 Console 并带上各自的来源标识，便于 transform 区分。
+var subcommandHandlers = map[string]func([]string, *console.Console) error{
+	"init": func(args []string, con *console.Console) error {
+		return shell.Init(args, con.Writer(console.SourceRaw))
+	},
+	"complete": func(args []string, con *console.Console) error {
+		return completeSubcommand(args, con.Writer(console.SourceRaw))
+	},
+	"prepare": prepareSubcommand,
+	"config":  configSubcommand,
+}
+
+// runSubcommand 处理用户参数里的旁路子命令。经 shell 函数调用时忽略所有子命令。
 func runSubcommand(args []string, con *console.Console) (bool, error) {
 	if len(args) < 2 {
 		return false, nil
@@ -399,8 +414,13 @@ func runSubcommand(args []string, con *console.Console) (bool, error) {
 	if i < 0 {
 		return false, nil
 	}
-	// 子命令前后都可能写了选项（i == 0 / i+1 == len(rest) 时是空切片），
-	// 统一交给 parseOptions 校验，项目选择器一律报错；config 的取值有例外。
+	handler, ok := subcommandHandlers[rest[i]]
+	if !ok {
+		// 留给 parseWith 报未知子命令，仍可先处理 -h。
+		return false, nil
+	}
+	trailing := rest[i+1:]
+	// 子命令前后都可能写了选项，交给 parseOptions 校验；config 的参数有例外。
 	leading, err := parseOptions(rest[:i])
 	if err != nil {
 		return true, err
@@ -415,27 +435,15 @@ func runSubcommand(args []string, con *console.Console) (bool, error) {
 	// config 的取值可能是 -1 这类长得像索引的写法，不能当选项解析；
 	// 其余子命令仍检查子命令之后的选项，拦住 `init sh --recent 2`。
 	if rest[i] != "config" {
-		trailing, err := parseOptions(rest[i+1:])
+		opts, err := parseOptions(trailing)
 		if err != nil {
 			return true, err
 		}
-		if err := rejectSelectors("后", trailing); err != nil {
+		if err := rejectSelectors("后", opts); err != nil {
 			return true, err
 		}
 	}
-	switch rest[i] {
-	case "init":
-		// 输出会被 shell eval，必须原样写出。
-		return true, shell.Init(rest[i+1:], con.Writer(console.SourceRaw))
-	case "complete":
-		// 输出会被 shell 解析，必须原样写出。
-		return true, completeSubcommand(rest[i+1:], con.Writer(console.SourceRaw))
-	case "prepare":
-		return true, prepareSubcommand(rest[i+1:], con)
-	case "config":
-		return true, configSubcommand(rest[i+1:], con)
-	}
-	return false, nil
+	return true, handler(trailing, con)
 }
 
 // exitCodeError 让子命令指定退出码；没有指定时按参数错误（2）处理。
@@ -466,10 +474,8 @@ func prepareSubcommand(args []string, con *console.Console) error {
 	return nil
 }
 
-// findSubcommand 返回子命令在用户参数里的位置；没有则返回 -1。
-// 跳过选项及其取值，`--` 之后不看；只有第一个位置参数是
-// init / complete / prepare / config 才算找到，
-// 所以 `gowork -n init sh` 可用，而 `gowork my-app init` 不会当成子命令。
+// findSubcommand 返回第一个位置参数的下标，由分发表判断它是不是已知子命令。
+// 跳过选项及其取值，`--` 之后不看；没有候选时返回 -1。
 func findSubcommand(fs *pflag.FlagSet, args []string) int {
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -477,11 +483,7 @@ func findSubcommand(fs *pflag.FlagSet, args []string) int {
 			return -1
 		}
 		if !isFlagToken(arg) {
-			switch arg {
-			case "init", "complete", "prepare", "config":
-				return i
-			}
-			return -1
+			return i
 		}
 		if optionConsumesNext(fs, arg) && i+1 < len(args) {
 			i++
