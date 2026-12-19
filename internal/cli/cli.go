@@ -463,6 +463,10 @@ func prepareSubcommand(args []string, con *console.Console) error {
 	}
 	now := time.Now()
 	h, refreshed, err := holiday.Prepare(now)
+	if errors.Is(err, holiday.ErrFetchBusy) {
+		con.Println(console.SourceDefault, "跳过：已有进程在刷新，或刚刚抓取过")
+		return nil
+	}
 	if err != nil {
 		return exitCodeError{code: 1, err: fmt.Errorf("准备失败：%w", err)}
 	}

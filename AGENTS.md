@@ -55,7 +55,7 @@ internal/
   holiday/             接口请求、事件整理与挑选、缓存、节日图标、"节日"行文案
   clone/               地址识别、仓库名推断与校验、git clone 直连控制台
   shell/               Init（switch）、sh / fish / powershell / zsh 模板（zsh 含补全）
-  platform/            ColorEnabled、EnableVT、DiskUsage（跨平台）
+  platform/            ColorEnabled、EnableVT、DiskUsage、TryLockFile（跨平台）
 install.sh / install.ps1   构建并投放二进制，打印 PATH 与 init 提示；不改用户环境
 install_test.sh            安装脚本的配置命令识别、替换与去重测试
 .github/workflows/     ci.yml（三平台测试 + shell 预检）、release.yml（v* 标签发布）
@@ -72,6 +72,9 @@ install_test.sh            安装脚本的配置命令识别、替换与去重�
 | `mount_linux.go` | 从 `/proc/self/mounts` 取最长挂载点 |
 | `mount_darwin.go` | 用 `Statfs_t.Mntonname` 作为挂载点 |
 | `mount_other.go` | 未适配 POSIX 平台的空挂载点 |
+| `lock_unix.go` | `TryLockFile`（`flock`，非阻塞） |
+| `lock_windows.go` | `TryLockFile`（`LockFileEx`，非阻塞） |
+| `lock_other.go` | 未适配平台的空实现，不做跨进程互斥 |
 
 ## 行为细节
 
@@ -325,6 +328,10 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
 - 调用预算：普通 `work` 的网络总预算 `workFetchBudget`（1s），超时先复用过期缓存，
   没有可用缓存才走本地规则；`prepare` 用完整超时（主接口 5s、年份文件各 3s），
   缓存未命中时最多 3 次请求（主接口 + 两个年份文件，年份并发），缓存充足时不发请求。
+- 抓取资格：`claimFetch` 用缓存目录下的 `holiday-fetch.stamp` 加非阻塞文件锁控制，
+  锁住「判断缓存是否可用 → 抓取 → 写缓存」整段，同一时刻只有一个进程联网；
+  抓取时间写入 stamp，**失败也计入 5 分钟冷却**。`work` 拿不到资格时不等待，
+  直接走本地规则兜底；`prepare` 拿不到时返回 `ErrFetchBusy`，CLI 打印「跳过」并退出 0。
 - 图标按名称关键字匹配（元旦🎉、春节🧧、清明🌿、劳动🔧、端午🐉、中秋🥮、国庆🇨🇳 等），
   未命中用 📅。
 - 已知限制：新一年放假安排公布前，接口只有公历/农历节日，没有法定放假数据；
@@ -494,6 +501,8 @@ go test ./...
   `TestPrepareReusesUsableCache` 用会报错的 Transport 证明缓存充足时不联网，
   `TestPrepareRefreshesExpiringCache` 用替换 `http.DefaultTransport` 的桩验证刷新与
   写盘，`TestPrepareFetchError` 验证两个网络来源都失败时报错。
+  `internal/holiday/fetchlock_test.go` 钉住抓取资格：首次可领取、冷却期内与锁被持有
+  时返回 `ErrFetchBusy`、冷却结束可再次领取、时间戳损坏视为过期。
   降级链由 `TestNextFallsBackToHolidayCN` / `TestNextFallsBackToLocalRules` 覆盖；
   `TestNextUsesStaleCacheBeforeLocalRules` 钉住「过期缓存优先于本地规则」，
   `TestFreshCacheWindows` 钉住三种来源的新鲜期，

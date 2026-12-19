@@ -172,18 +172,22 @@ func loadEvents(now time.Time) ([]cachedHolidayEvent, bool) {
 		return mergeForDisplay(events, trusted, predictionsFor(events, trusted, now)), true
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), workFetchBudget)
-	events, source, err := fetchNetwork(ctx, now)
-	cancel()
-	if err == nil {
-		_ = writeCache(source, events, now)
-		return mergeForDisplay(events, trusted, predictionsFor(events, trusted, now)), true
+	// 抓取资格由文件锁与冷却时间戳控制，拿不到就直接走本地兜底，不等待。
+	if release, err := claimFetch(now); err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), workFetchBudget)
+		events, source, err := fetchNetwork(ctx, now)
+		cancel()
+		release()
+		if err == nil {
+			_ = writeCache(source, events, now)
+			return mergeForDisplay(events, trusted, predictionsFor(events, trusted, now)), true
+		}
 	}
 	if events, ok := staleCachedEvents(now); ok {
 		return mergeForDisplay(events, trusted, predictionsFor(events, trusted, now)), true
 	}
 
-	events = mergeFallback(fallbackHolidayEvents(), predictedEvents(now))
+	events := mergeFallback(fallbackHolidayEvents(), predictedEvents(now))
 	// 网络完全不可用时，可信文件同样参与；它优先于后备文件与内置规则。
 	events = mergeFallback(trusted, events)
 	if _, err := selectFromEvents(events, now); err != nil {
@@ -202,6 +206,12 @@ func Prepare(now time.Time) (Holiday, bool, error) {
 	if h, ok := usableCache(now); ok {
 		return h, false, nil
 	}
+
+	release, err := claimFetch(now)
+	if err != nil {
+		return Holiday{}, false, err
+	}
+	defer release()
 
 	events, source, err := fetchNetwork(context.Background(), now)
 	if err != nil {

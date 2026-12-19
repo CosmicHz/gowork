@@ -1,6 +1,6 @@
-// Package platform 提供与操作系统平台相关的原语：颜色开关判定、VT 开启与
-// 磁盘空间；平台相关部分在 console_*.go、disk_*.go 与 mount_*.go 里，
-// 用构建标签选择。控制台的读写与终端状态由 internal/console 负责。
+// Package platform 提供与操作系统平台相关的原语：颜色开关判定、VT 开启、
+// 磁盘空间与文件锁；平台相关部分在 console_*.go、disk_*.go、mount_*.go 与
+// lock_*.go 里，用构建标签选择。控制台的读写与终端状态由 internal/console 负责。
 package platform
 
 import "os"
