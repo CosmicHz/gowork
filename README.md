@@ -160,7 +160,7 @@ curl -fsSL https://raw.githubusercontent.com/CosmicHz/gowork/main/install.sh | s
 
 1. 下载**最新正式 release** 的预编译二进制（没有正式版时自动改用最新发布版本），并用 release 里的 `checksums.txt` 校验 sha256；
 2. 装进用户目录；
-3. 把该目录加入用户 PATH（若未曾加入），并把 `work` 集成写进当前 shell 的配置。
+3. 把该目录加入用户 PATH（若未曾加入），并把 `work` 集成与后台缓存预热命令写进当前 shell 的配置。
 
 Windows 上脚本还会把 `work` 命令直接加载到当前 PowerShell 会话。macOS / Linux 的脚本运行在子 shell 里，改不了父 shell，但脚本会给出手动加载 `work` 的命令，粘贴到当前终端即可立即使用 `work`。
 
@@ -177,6 +177,7 @@ Windows 上脚本还会把 `work` 命令直接加载到当前 PowerShell 会话�
 # >>> gowork installer >>>
 export PATH='/home/you/.local/bin':"$PATH" # 目录已在 PATH 里时无此行
 eval "$(gowork init zsh)"
+( command gowork prepare >/dev/null 2>&1 & ) # 后台预热节假日缓存
 # <<< gowork installer <<<
 ```
 

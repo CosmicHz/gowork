@@ -112,7 +112,8 @@ print_manual() {
         return
     fi
     printf '手动步骤（写入你的 shell 配置）：\n'
-    printf '  %s\n' "$manual_path" "$(hook_line_for_kind "$(hook_kind_for_shell)")"
+    printf '  %s\n' "$manual_path" "$(hook_line_for_kind "$(hook_kind_for_shell)")" \
+        "$(prepare_line_for_kind "$(hook_kind_for_shell)")"
     printf '然后重开终端。\n'
 }
 
@@ -151,13 +152,22 @@ hook_line_for_kind() {
     esac
 }
 
+# prepare_line_for_kind 返回后台预热节假日缓存的行：输出与失败都丢弃。
+# POSIX 侧放进子 shell 再后台运行，避免交互式 shell 打印作业号。
+prepare_line_for_kind() {
+    case "$1" in
+    fish) printf '%s' 'command gowork prepare >/dev/null 2>&1 &' ;;
+    *) printf '%s' '( command gowork prepare >/dev/null 2>&1 & )' ;;
+    esac
+}
+
 # 只识别独立的已知命令，不执行或尝试解析任意用户 shell 脚本。
 # 所有读取与写入共用同一套标记规则，不完整的块一律拒绝修改。
 scan_rc() {
     GOWORK_RC_PATH="${3:-}" GOWORK_RC_OLD_PATH="${4:-}" GOWORK_RC_HOOK="${5:-}" \
         awk -v begin="$marker_begin" -v end="$marker_end" -v mode="$2" \
         -v last="${6:-0}" -v add_path="${7:-0}" -v hook_mode="${8:-replace}" \
-        -v no_final_lf="${9:-0}" '
+        -v no_final_lf="${9:-0}" -v prepare="${10:-}" '
         function command_is(line, cmd, rest) {
             if (cmd == "" || index(line, cmd) != 1) return 0
             rest = substr(line, length(cmd) + 1)
@@ -172,6 +182,11 @@ scan_rc() {
         function is_path(line) {
             return (line ~ /^export[[:blank:]]+PATH=("([^"\\]|\\.)*:\$PATH"|\047[^\047]*(\047\\\047\047[^\047]*)*\047:"\$PATH")([[:blank:]]+#.*)?[[:blank:]]*$/ ||
                     line ~ /^fish_add_path[[:blank:]]+(--path --move --[[:blank:]]+)?"([^"\\]|\\.)*"([[:blank:]]+#.*)?[[:blank:]]*$/)
+        }
+        # 后台预热行有两种写法：POSIX 的子 shell 形式与 fish 的直接后台形式。
+        function is_prepare(line) {
+            return (line ~ /^\([[:blank:]]*command[[:blank:]]+gowork[[:blank:]]+prepare[[:blank:]]+>\/dev\/null[[:blank:]]+2>&1[[:blank:]]+&[[:blank:]]*\)([[:blank:]]+#.*)?$/ ||
+                    line ~ /^command[[:blank:]]+gowork[[:blank:]]+prepare[[:blank:]]+>\/dev\/null[[:blank:]]+2>&1[[:blank:]]+&([[:blank:]]+#.*)?$/)
         }
         # 缓存最后一条输出，在 EOF 保留原文件有没有末尾换行。
         function emit(text) {
@@ -195,6 +210,7 @@ scan_rc() {
                 in_block = 1
                 block++
                 last_kind = last_path = ""
+                prepare_done = 0
                 if (mode == "rewrite" || (mode == "dedupe" && block == last)) emit($0)
                 next
             }
@@ -203,6 +219,7 @@ scan_rc() {
                 if (mode == "rewrite" && block == last) {
                     if (!path_done && add_path) emit(path cr)
                     if (!hook_done && hook_mode != "keep-hook") emit(hook cr)
+                    if (!prepare_done && prepare != "") emit(prepare cr)
                 }
                 in_block = 0
                 if (mode == "rewrite" || (mode == "dedupe" && block == last)) emit($0)
@@ -210,6 +227,14 @@ scan_rc() {
             }
             sub(/^[[:blank:]]+/, "", line)
             kind = hook_kind(line)
+            if (in_block && is_prepare(line)) {
+                any_prepare = 1
+                if (mode == "rewrite" && block == last) {
+                    # 统一换成目标 shell 的写法，避免 fish 与 POSIX 混用。
+                    if (!prepare_done && prepare != "") { emit(prepare cr); prepare_done = 1 }
+                    next
+                }
+            }
             if (command_is(line, path) || command_is(line, old_path)) path_matches = 1
             if (!in_block && kind != "") outside_hook = 1
             if (in_block) {
@@ -239,6 +264,7 @@ scan_rc() {
             if (mode == "last-path") print last_path
             if (mode == "any-path" && !any_path) exit 1
             if (mode == "any-hook" && !any_hook) exit 1
+            if (mode == "any-prepare" && !any_prepare) exit 1
             if (mode == "matches-path" && !path_matches) exit 1
             if (mode == "outside-hook" && !outside_hook) exit 1
             if (writing && have_output) printf "%s%s", output, (no_final_lf && output_nr == NR ? "" : "\n")
@@ -250,6 +276,7 @@ block_hook_kind() { scan_rc "$1" kind; }
 block_count() { scan_rc "$1" count; }
 block_has_path() { scan_rc "$1" any-path; }
 block_has_hook() { scan_rc "$1" any-hook; }
+block_has_prepare() { scan_rc "$1" any-prepare; }
 last_block_path() { scan_rc "$1" last-path; }
 
 rc_has_path() {
@@ -277,7 +304,7 @@ update_blocks() {
 ." ] || no_final_lf=1
     upgrade_tmp=$(mktemp) || return 1
     if ! scan_rc "$update_rc" "$update_mode" "${3:-}" "" "${4:-}" \
-        "$update_count" "${5:-0}" "${6:-replace}" "$no_final_lf" >"$upgrade_tmp"; then
+        "$update_count" "${5:-0}" "${6:-replace}" "$no_final_lf" "${7:-}" >"$upgrade_tmp"; then
         rm -f "$upgrade_tmp"
         return 1
     fi
@@ -292,7 +319,8 @@ update_blocks() {
 # 第三个参数可要求补 PATH，第四个参数 keep-hook 保留用户选择的 hook。
 rewrite_last_block() {
     rewrite_path=$(path_line_for_kind "$2") || return 1
-    update_blocks "$1" rewrite "$rewrite_path" "$(hook_line_for_kind "$2")" "${3:-0}" "${4:-replace}"
+    rewrite_prepare=$(prepare_line_for_kind "$2") || return 1
+    update_blocks "$1" rewrite "$rewrite_path" "$(hook_line_for_kind "$2")" "${3:-0}" "${4:-replace}" "$rewrite_prepare"
 }
 
 # 去重删除前面的配置块，最后一个及块外内容原样保留。
@@ -345,6 +373,7 @@ setup_env() {
         return
     fi
     hook_line=$(hook_line_for_kind "$expected")
+    prepare_line=$(prepare_line_for_kind "$expected") || return 1
     count=0
     if [ -f "$rc" ] && ! count=$(block_count "$rc"); then
         printf '\n无法读取 %s 或 gowork 配置块标记不完整，未修改；请手动检查标记。\n' "$rc"
@@ -378,6 +407,8 @@ setup_env() {
         if [ -z "$managed_path" ] && ! dir_in_path && ! rc_has_path "$rc" "$expected" "$path_line"; then
             add_path=1
         fi
+        need_prepare=0
+        block_has_prepare "$rc" || need_prepare=1
 
         if [ -n "$current" ] && [ "$current" != "$expected" ]; then
             if confirm_action "检测到 $rc 里的${target_label}是 init $current，当前 shell 需要 init $expected；是否换掉？"; then
@@ -398,13 +429,17 @@ setup_env() {
             hook_update=replace
         fi
         if [ "$hook_update" = replace ] || [ "$add_path" -eq 1 ] ||
+            [ "$need_prepare" -eq 1 ] ||
             { [ -n "$managed_path" ] && [ "$managed_path" != "$path_line" ]; }; then
             if rewrite_last_block "$rc" "$expected" "$add_path" "$hook_update"; then
                 restart_needed=1
                 if [ "$hook_update" = replace ]; then
                     printf '\n已补齐 %s 里的 gowork 配置命令。\n' "$rc"
-                else
+                elif [ "$add_path" -eq 1 ] ||
+                    { [ -n "$managed_path" ] && [ "$managed_path" != "$path_line" ]; }; then
                     printf '\n已更新 %s 里的 gowork PATH。\n' "$rc"
+                else
+                    printf '\n已补上 %s 里的缓存预热命令。\n' "$rc"
                 fi
             else
                 printf '\n无法更新 %s，请手动检查 PATH 和 shell 集成。\n' "$rc"
@@ -453,6 +488,8 @@ $path_line"
         block="$block
 $hook_line"
     fi
+    block="$block
+$prepare_line"
     block="$block
 $marker_end"
 

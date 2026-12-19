@@ -232,6 +232,7 @@ function Add-ShellHook {
         ''
         '# >>> gowork installer >>>'
         'Invoke-Expression (& { (gowork init powershell | Out-String) })'
+        '& { $w = Get-Command gowork -ErrorAction SilentlyContinue; if ($w) { $p = [System.Diagnostics.ProcessStartInfo]::new($w.Source, ''prepare''); $p.UseShellExecute = $false; $p.CreateNoWindow = $true; $null = [System.Diagnostics.Process]::Start($p) } }'
         '# <<< gowork installer <<<'
         ''
     ) -join [Environment]::NewLine
@@ -250,8 +251,9 @@ function Show-ManualSetup {
     Write-Host ''
     Write-Host '未修改 PATH 或 $PROFILE。手动步骤：'
     Write-Host "  1. 把 $BinDir 加入用户 PATH"
-    Write-Host '  2. 在 $PROFILE 末尾加这一行：'
+    Write-Host '  2. 在 $PROFILE 末尾加这两行：'
     Write-Host '     Invoke-Expression (& { (gowork init powershell | Out-String) })'
+    Write-Host '     & { $w = Get-Command gowork -ErrorAction SilentlyContinue; if ($w) { $p = [System.Diagnostics.ProcessStartInfo]::new($w.Source, ''prepare''); $p.UseShellExecute = $false; $p.CreateNoWindow = $true; $null = [System.Diagnostics.Process]::Start($p) } }'
 }
 
 function Initialize-Environment {

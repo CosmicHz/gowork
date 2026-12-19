@@ -399,8 +399,11 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
 - PATH 与集成（POSIX）：按 `$SHELL` 选 rc——zsh `~/.zshrc`、bash `~/.bashrc`（macOS 为
   `~/.bash_profile`）、fish `${XDG_CONFIG_HOME:-~/.config}/fish/config.fish`、sh/dash `~/.profile`；
   写入的 hook 分别是 `init zsh` / `init sh` / `init fish`。zsh 用 `init zsh` 才有补全。
+  每个配置块还写一行 `prepare_line_for_kind`（`( command gowork prepare >/dev/null 2>&1 & )`，
+  fish 为不带子 shell 的 `command gowork prepare >/dev/null 2>&1 &`），在 shell 启动时后台预热
+  节假日缓存；它不进 `gowork init` 的输出，由安装脚本负责写入与升级。
   识别不了就只打印手动步骤。写入的配置命令以 `# >>> gowork installer >>>` 标记；已有标记时
-  不重复追加配置块；换安装目录会更新最后一个管理块的 PATH，即使 hook 无需升级。
+  不重复追加配置块；换安装目录会更新最后一个管理块的 PATH，即使 hook 无需升级；缺 prepare 行时补上。
   缺少管理 PATH 时，检查 `$PATH` 目录项和 rc 中独立的 PATH 命令；注释和相似目录名不算命中。
   写入前 `mkdir -p` 父目录。
   fish 用 `fish_add_path --path --move` 把安装目录移到最前。标记不成对时保留原文件，不参与改写或去重。
@@ -410,16 +413,18 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
   有多个配置命令时，默认不去重，只改最后一个。先问是否去重
   （默认不去重，只删前面的，不动最后一个），再单独问是否把最后一个换成匹配当前 shell（默认换）；两步独立。
 - 升级配置命令：`hook_kind_for_shell` / `block_hook_kind`（最后一个配置命令的类型）/
-  `block_count` / `block_has_path` / `block_has_hook` / `last_block_path` / `rc_has_path` /
-  `confirm_action`（默认同意）/ `confirm_action_no`（默认拒绝）/ `rewrite_last_block` /
+  `block_count` / `block_has_path` / `block_has_hook` / `block_has_prepare` / `last_block_path` /
+  `rc_has_path` / `confirm_action`（默认同意）/ `confirm_action_no`（默认拒绝）/ `rewrite_last_block` /
   `dedupe_blocks`。读取与改写共用 `scan_rc`（awk 精确匹配已知命令，拒绝不成对的标记），
   `update_blocks` 负责临时文件 + 覆盖写以保留权限与 inode。
   `rewrite_last_block` 只改最后一个配置命令；`dedupe_blocks` 保留最后一个并删除前面的重复项。
+  `scan_rc` 用 `is_prepare` 识别两种 prepare 写法，改写时统一换成目标 shell 的形式。
   `curl | sh` 时 stdin 是管道，所以 prompt 必须读 `/dev/tty`，不能直接 `read` 标准输入。
   去重提示默认不去重；最后一个是否替换的提示默认换，两个问题独立。
 - PATH 与集成（Windows）：用 `[Environment]::SetEnvironmentVariable('Path', ..., 'User')` 追加
   用户 PATH（不用 `setx`，避开长度截断），同时更新当前进程 `$env:Path`；`$PROFILE` 追加纯 ASCII
-  配置命令。profile 是 UTF-16 时不自动写，改为打印手动步骤，避免混合编码。
+  配置命令，其中额外一行用 `[System.Diagnostics.Process]::Start` 后台跑 `gowork prepare` 预热缓存。
+  profile 是 UTF-16 时不自动写，改为打印手动步骤，避免混合编码。
 - 自动配置失败只警告并打印手动步骤，不影响二进制安装；重复执行是幂等的。
 - 只有实际修改了 PATH 或配置命令时才提示「重开终端后运行 work」；没有改动就只打印工作区提示。
   PowerShell 脚本会在结尾用新二进制执行一次 `init powershell`，把 `work` 加载到当前会话
@@ -620,8 +625,8 @@ go test ./...
 ## 改动时的连带点
 
 - 加 shell：`internal/shell/shell.go` 的 switch、模板、`shell_test.go` 用例、CI 安装与预检、README 的平台说明。
-  同步 `install.sh` 的 `hook_kind_for_shell` / `path_line_for_kind` / `hook_line_for_kind`
-  与 `install_test.sh` 的用例。
+  同步 `install.sh` 的 `hook_kind_for_shell` / `path_line_for_kind` / `hook_line_for_kind` /
+  `prepare_line_for_kind` 与 `install_test.sh` 的用例。
   若 shell 自带补全（如 zsh），同步 `complete` 子命令的候选类型与 `TestScriptSyntax` 的解析用例。
   PowerShell 系模板的输出必须纯 ASCII（`TestPowerShellTemplateIsASCII` 会拦），原因见坑 1。
 - 加平台相关函数：放 `internal/platform` 的 `*_windows.go` / `*_posix.go` / `*_other.go`，用构建标签隔开；

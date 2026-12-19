@@ -32,6 +32,9 @@ SHELL=/bin/dash
 [ "$(hook_line_for_kind zsh)" = 'eval "$(gowork init zsh)"' ] || fail "zsh hook 行"
 [ "$(hook_line_for_kind sh)" = 'eval "$(gowork init sh)"' ] || fail "sh hook 行"
 [ "$(hook_line_for_kind fish)" = 'gowork init fish | source' ] || fail "fish hook 行"
+[ "$(prepare_line_for_kind zsh)" = '( command gowork prepare >/dev/null 2>&1 & )' ] || fail "zsh prepare 行"
+[ "$(prepare_line_for_kind sh)" = '( command gowork prepare >/dev/null 2>&1 & )' ] || fail "sh prepare 行"
+[ "$(prepare_line_for_kind fish)" = 'command gowork prepare >/dev/null 2>&1 &' ] || fail "fish prepare 行"
 
 # mkblock FILE KIND [WITH_PATH=1]
 mkblock() {
@@ -40,11 +43,13 @@ mkblock() {
         mk_path=$(path_line_for_kind "$2")
     fi
     mk_hook=$(hook_line_for_kind "$2")
+    mk_prepare=$(prepare_line_for_kind "$2")
     {
         printf 'outside gowork init sh\n'
         printf '%s\n' "$marker_begin"
         if [ -n "$mk_path" ]; then printf '%s\n' "$mk_path"; fi
         printf '%s\n' "$mk_hook"
+        printf '%s\n' "$mk_prepare"
         printf '%s\n' "$marker_end"
     } >"$1"
 }
@@ -77,8 +82,21 @@ printf 'eval "$(gowork init sh)"\n' >"$tmp/outside"
 [ "$(block_count "$tmp/outside")" = 0 ] || fail "block_count 无块"
 block_has_path "$tmp/kind-sh" || fail "应有 PATH 行"
 block_has_hook "$tmp/kind-sh" || fail "应有 hook 行"
+block_has_prepare "$tmp/kind-sh" || fail "应有 prepare 行"
 block_has_path "$tmp/no-hook" || fail "no-hook 应有 PATH 行"
 block_has_hook "$tmp/no-hook" && fail "no-hook 不该有 hook 行"
+
+# 缺少 prepare 的旧块在重写时补上，且重复重写不重复添加。
+{
+    printf '%s\n' "$marker_begin" "$(path_line_for_kind sh)" "$(hook_line_for_kind sh)" "$marker_end"
+} >"$tmp/no-prepare"
+block_has_prepare "$tmp/no-prepare" && fail "no-prepare 不该有 prepare 行"
+rewrite_last_block "$tmp/no-prepare" sh || fail "补 prepare 失败"
+block_has_prepare "$tmp/no-prepare" || fail "重写应补上 prepare 行"
+[ "$(grep -Fxc "$(prepare_line_for_kind sh)" "$tmp/no-prepare")" = 1 ] || fail "prepare 行应只有一条"
+before=$(cat "$tmp/no-prepare")
+rewrite_last_block "$tmp/no-prepare" sh || fail "重复重写失败"
+[ "$(cat "$tmp/no-prepare")" = "$before" ] || fail "重复重写不应重复添加 prepare"
 
 # 替换：sh 块 → zsh
 mkblock "$tmp/rewrite" sh
@@ -95,6 +113,12 @@ rewrite_last_block "$tmp/to-fish" fish || fail "sh → fish 替换失败"
 grep -Fq 'fish_add_path --path --move -- "/test/bin"' "$tmp/to-fish" || fail "fish PATH 行"
 grep -Fq 'gowork init fish | source' "$tmp/to-fish" || fail "fish hook 行"
 grep -Fq 'export PATH=' "$tmp/to-fish" && fail "旧 PATH 行残留"
+
+# 改写时 prepare 行统一换成目标 shell 的写法，避免 fish 与 POSIX 混用
+mkblock "$tmp/prep-sh" fish
+rewrite_last_block "$tmp/prep-sh" sh || fail "fish → sh prepare 替换失败"
+[ "$(grep -Fxc "$(prepare_line_for_kind sh)" "$tmp/prep-sh")" = 1 ] || fail "prepare 未换成 sh 写法"
+[ "$(grep -Fxc "$(prepare_line_for_kind fish)" "$tmp/prep-sh")" = 0 ] || fail "旧 fish prepare 行残留"
 
 # 没有 PATH 行的块不应被凭空添加
 mkblock "$tmp/only-hook" sh 0
@@ -288,7 +312,7 @@ rc_regressions_failed=0
     : >"$GOWORK_TEST_CALLS"
     setup_env >/dev/null
     [ "$(load_rc sh)" = "$bin_dir/gowork" ] || fail 'comment/substrings hid the installed PATH or hook'
-    [ "$(cat "$GOWORK_TEST_CALLS")" = 'target:init sh' ] || fail 'new hook did not call target'
+    [ "$(grep -v ':prepare$' "$GOWORK_TEST_CALLS")" = 'target:init sh' ] || fail 'new hook did not call target'
     awk -v stop="$marker_begin" '$0 == stop { exit } { print }' "$test_rc" >"$tmp/false-positive.after"
     printf '\n' >>"$tmp/false-positive.before"
     cmp -s "$tmp/false-positive.before" "$tmp/false-positive.after" || fail 'user rc was modified'
@@ -308,7 +332,7 @@ rc_regressions_failed=0
     } >"$test_rc"
     setup_env >/dev/null
     [ "$(load_rc sh)" = "$bin_dir/gowork" ] || fail 'comment in managed block hid needed PATH'
-    [ "$(cat "$GOWORK_TEST_CALLS")" = 'managed:init sh' ] || fail 'comment or string in managed block hid needed hook'
+    [ "$(grep -v ':prepare$' "$GOWORK_TEST_CALLS")" = 'managed:init sh' ] || fail 'comment or string in managed block hid needed hook'
     grep -Fxq '# eval "$(gowork init sh)"' "$test_rc" || fail 'managed comment was rewritten'
     grep -Fxq 'msg="gowork init fish"' "$test_rc" || fail 'managed user assignment was rewritten'
 ) || rc_regressions_failed=1
@@ -348,7 +372,7 @@ rc_regressions_failed=0
             esac
             [ "$(load_rc "$shell")" = "$bin_dir/gowork" ] || fail "$shell/$phase: rc does not preserve the literal directory"
             [ ! -f "$GOWORK_TEST_SIDE_EFFECT" ] || fail "$shell/$phase: rc expanded shell syntax in the directory"
-            [ "$(cat "$GOWORK_TEST_CALLS")" = "literal:init $(hook_kind_for_shell)" ] || fail "$shell/$phase: hook did not call the literal path"
+            [ "$(grep -v ':prepare$' "$GOWORK_TEST_CALLS")" = "literal:init $(hook_kind_for_shell)" ] || fail "$shell/$phase: hook did not call the literal path"
         done
     done
 ) || rc_regressions_failed=1
@@ -376,7 +400,7 @@ if command -v fish >/dev/null 2>&1 || [ -n "${FISH_FOR_TEST:-}" ]; then
             setup_env >/dev/null
             : >"$GOWORK_TEST_CALLS"
             [ "$(load_rc fish)" = "$bin_dir/gowork" ] || fail "fish A→B→A: $label did not move ahead of previous installs"
-            [ "$(cat "$GOWORK_TEST_CALLS")" = "$label:init fish" ] || fail "fish A→B→A: hook used wrong binary at $label"
+            [ "$(grep -v ':prepare$' "$GOWORK_TEST_CALLS")" = "$label:init fish" ] || fail "fish A→B→A: hook used wrong binary at $label"
         done
     ) || rc_regressions_failed=1
 else
@@ -425,7 +449,7 @@ fi
     rewrite_last_block "$test_rc" zsh || fail 'could not update legacy PATH'
     dedupe_blocks "$test_rc" || fail 'could not dedupe legacy PATH'
     {
-        printf '%s\r\n' '# between the blocks' "$marker_begin" "export PATH='/selected/bin':\"\$PATH\"" 'eval "$(gowork init zsh)"' "$marker_end"
+        printf '%s\r\n' '# between the blocks' "$marker_begin" "export PATH='/selected/bin':\"\$PATH\"" 'eval "$(gowork init zsh)"' '( command gowork prepare >/dev/null 2>&1 & )' "$marker_end"
         printf '%s' '# user tail without newline'
     } >"$tmp/legacy.expected"
     cmp -s "$tmp/legacy.expected" "$test_rc" || fail 'legacy upgrade or dedupe altered user bytes'
