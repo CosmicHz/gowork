@@ -1,6 +1,7 @@
 package holiday
 
 import (
+	"reflect"
 	"testing"
 	"time"
 )
@@ -14,6 +15,69 @@ func dateList(events []cachedHolidayEvent, typ string) []string {
 		}
 	}
 	return dates
+}
+
+// coveredFestivals 构造覆盖当前年与下一年三个预测节日的官方事件。
+func coveredFestivals(now time.Time) []cachedHolidayEvent {
+	var events []cachedHolidayEvent
+	for year := now.Year(); year <= now.Year()+1; year++ {
+		events = append(events, predictionTarget("元旦", time.Date(year, time.January, 1, 0, 0, 0, 0, time.Local)))
+		cny, ok := chineseNewYear(year)
+		if !ok {
+			continue
+		}
+		events = append(events, predictionTarget("春节", cny))
+		if duanwu, ok := lunarFifthMonthFifth(year, cny); ok {
+			events = append(events, predictionTarget("端午节", duanwu))
+		}
+	}
+	return events
+}
+
+// TestNeedsPredictionMatchesMerge 钉住惰性判定与合并结果一致：
+// needsPrediction 为 false 时，跳过预测与传入预测必须得到同一份事件列表。
+func TestNeedsPredictionMatchesMerge(t *testing.T) {
+	now := time.Date(2026, 12, 18, 9, 0, 0, 0, time.Local)
+	official := coveredFestivals(now)
+	if needsPrediction(official, nil, now) {
+		t.Fatal("官方数据已覆盖，不应要求预测")
+	}
+	got := mergeForDisplay(official, nil, nil)
+	want := mergeForDisplay(official, nil, predictedEvents(now))
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("跳过预测改变了合并结果：\n got %v\nwant %v", got, want)
+	}
+}
+
+func BenchmarkPredictedEvents(b *testing.B) {
+	now := time.Date(2026, 12, 18, 9, 0, 0, 0, time.Local)
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = predictedEvents(now)
+	}
+}
+
+// BenchmarkNeedsPredictionCovered 是顺利路径：官方数据已覆盖，本应跳过预测。
+func BenchmarkNeedsPredictionCovered(b *testing.B) {
+	now := time.Date(2026, 12, 18, 9, 0, 0, 0, time.Local)
+	official := coveredFestivals(now)
+	b.ReportAllocs()
+	for b.Loop() {
+		if needsPrediction(official, nil, now) {
+			b.Fatal("已覆盖时不应要求预测")
+		}
+	}
+}
+
+// BenchmarkNeedsPredictionGap 是最坏情况：没有官方数据，需要生成预测。
+func BenchmarkNeedsPredictionGap(b *testing.B) {
+	now := time.Date(2026, 12, 18, 9, 0, 0, 0, time.Local)
+	b.ReportAllocs()
+	for b.Loop() {
+		if !needsPrediction(nil, nil, now) {
+			b.Fatal("没有官方数据时应要求预测")
+		}
+	}
 }
 
 func equalStrings(a, b []string) bool {

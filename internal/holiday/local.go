@@ -132,6 +132,34 @@ func coveredBy(events []cachedHolidayEvent, target cachedHolidayEvent, types map
 	return false
 }
 
+// needsPrediction 判断展示合并是否还需要本地预测：官方事件与可信文件都没有
+// 覆盖当前年与下一年的元旦、春节、端午时才算需要。判定与 mergeForDisplay 一致：
+// 官方有 rest、或可信文件有任意记录，都视为已覆盖。
+func needsPrediction(official, trusted []cachedHolidayEvent, now time.Time) bool {
+	for year := now.Year(); year <= now.Year()+1; year++ {
+		days := []cachedHolidayEvent{
+			predictionTarget("元旦", time.Date(year, time.January, 1, 0, 0, 0, 0, time.Local)),
+		}
+		if cny, ok := chineseNewYear(year); ok {
+			days = append(days, predictionTarget("春节", cny))
+			if duanwu, ok := lunarFifthMonthFifth(year, cny); ok {
+				days = append(days, predictionTarget("端午节", duanwu))
+			}
+		}
+		for _, target := range days {
+			if !coveredBy(official, target, coverRest) && !coveredBy(trusted, target, coverAnyEvent) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// predictionTarget 构造一条用于覆盖判定的预测事件；只有名称与日期参与判定。
+func predictionTarget(name string, day time.Time) cachedHolidayEvent {
+	return cachedHolidayEvent{Name: name, Date: day.Format(time.DateOnly), Type: "rest"}
+}
+
 // mergeForDisplay 把上游数据、可信缓存与本地预测合成展示用列表。
 // 可信缓存只补缺口：上游已有某节日的假期信息时采用上游信息；
 // 上游未记录时用可信缓存补假期信息；

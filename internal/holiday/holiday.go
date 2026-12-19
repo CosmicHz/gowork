@@ -155,14 +155,21 @@ func Summary(now time.Time) Overview {
 	return o
 }
 
+// predictionsFor 按需生成本地预测：官方与可信数据已覆盖时返回 nil，省去计算。
+func predictionsFor(official, trusted []cachedHolidayEvent, now time.Time) []cachedHolidayEvent {
+	if !needsPrediction(official, trusted, now) {
+		return nil
+	}
+	return predictedEvents(now)
+}
+
 // loadEvents 按来源链取出展示用事件列表，并完成可信文件与本地预测的合并。
 // 缓存只写官方网络事件；本地来源写 sourceLocal 短缓存。
 func loadEvents(now time.Time) ([]cachedHolidayEvent, bool) {
 	trusted := trustedHolidayEvents()
-	predicted := predictedEvents(now)
 
 	if events, ok := freshCachedEvents(now); ok {
-		return mergeForDisplay(events, trusted, predicted), true
+		return mergeForDisplay(events, trusted, predictionsFor(events, trusted, now)), true
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), workFetchBudget)
@@ -170,13 +177,13 @@ func loadEvents(now time.Time) ([]cachedHolidayEvent, bool) {
 	cancel()
 	if err == nil {
 		_ = writeCache(source, events, now)
-		return mergeForDisplay(events, trusted, predicted), true
+		return mergeForDisplay(events, trusted, predictionsFor(events, trusted, now)), true
 	}
 	if events, ok := staleCachedEvents(now); ok {
-		return mergeForDisplay(events, trusted, predicted), true
+		return mergeForDisplay(events, trusted, predictionsFor(events, trusted, now)), true
 	}
 
-	events = mergeFallback(fallbackHolidayEvents(), predicted)
+	events = mergeFallback(fallbackHolidayEvents(), predictedEvents(now))
 	// 网络完全不可用时，可信文件同样参与；它优先于后备文件与内置规则。
 	events = mergeFallback(trusted, events)
 	if _, err := selectFromEvents(events, now); err != nil {
