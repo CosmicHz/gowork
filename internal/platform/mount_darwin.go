@@ -1,6 +1,6 @@
 //go:build darwin
 
-package sysinfo
+package platform
 
 import "golang.org/x/sys/unix"
 

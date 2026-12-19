@@ -1,6 +1,6 @@
 //go:build linux
 
-package sysinfo
+package platform
 
 import (
 	"os"

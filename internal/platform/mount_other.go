@@ -1,6 +1,6 @@
 //go:build !windows && !linux && !darwin
 
-package sysinfo
+package platform
 
 import "golang.org/x/sys/unix"
 

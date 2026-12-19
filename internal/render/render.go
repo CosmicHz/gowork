@@ -12,8 +12,8 @@ import (
 	"gowork/internal/config"
 	"gowork/internal/console"
 	"gowork/internal/holiday"
+	"gowork/internal/platform"
 	"gowork/internal/project"
-	"gowork/internal/sysinfo"
 )
 
 const (
@@ -172,7 +172,7 @@ func (r *Renderer) Render(target string, projects []project.Project, warnings []
 	r.row("项目", fmt.Sprintf("%d 个项目", len(projects)))
 
 	if r.showDisk {
-		if d, ok := sysinfo.DiskUsage(target); ok {
+		if d, ok := platform.DiskUsage(target); ok {
 			if d.FreeGB < r.diskWarnGB {
 				// 低空间是警告，保持红色，不参与彩虹。
 				r.rowColor("可用空间", diskText(d), console.Red)
@@ -205,7 +205,7 @@ func (r *Renderer) Render(target string, projects []project.Project, warnings []
 }
 
 // diskText 拼出「可用 / 总量（卷）」；根挂载点用「根分区」代替裸 /。
-func diskText(d sysinfo.DiskSpace) string {
+func diskText(d platform.DiskSpace) string {
 	volume := d.Volume
 	if volume == "/" {
 		volume = "根分区"

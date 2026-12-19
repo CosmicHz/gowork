@@ -10,7 +10,7 @@
 - 五个依赖：`golang.org/x/term`（终端宽度判断）、`golang.org/x/sys`（Windows 控制台、磁盘空间）、
   `github.com/spf13/pflag`（命令行解析）、`github.com/0magnet/lolcat-go`（彩虹主色）与
   `github.com/BurntSushi/toml`（读取 `config.toml`）。
-- 代码按领域分包：`cmd/gowork` 只把 `os.Args` 转给 `internal/cli`，其余都在 `internal/` 下（`cli`、`config`、`console`、`project`、`render`、`holiday`、`clone`、`shell`、`sysinfo`）。
+- 代码按领域分包：`cmd/gowork` 只把 `os.Args` 转给 `internal/cli`，其余都在 `internal/` 下（`cli`、`config`、`console`、`project`、`render`、`holiday`、`clone`、`shell`、`platform`）。
 - shell 侧只有一层壳：`gowork init <shell>` 打印函数代码（zsh 还带补全），用户在配置里 `eval` / `source`。
   仓库里不存放启动器脚本；`bin/` 是构建产物目录，已被 gitignore。
 
@@ -55,13 +55,13 @@ internal/
   holiday/             接口请求、事件整理与挑选、缓存、节日图标、"节日"行文案
   clone/               地址识别、仓库名推断与校验、git clone 直连控制台
   shell/               Init（switch）、sh / fish / powershell / zsh 模板（zsh 含补全）
-  sysinfo/             ColorEnabled、EnableVT、DiskUsage（跨平台）
+  platform/            ColorEnabled、EnableVT、DiskUsage（跨平台）
 install.sh / install.ps1   构建并投放二进制，打印 PATH 与 init 提示；不改用户环境
 install_test.sh            安装脚本的配置命令识别、替换与去重测试
 .github/workflows/     ci.yml（三平台测试 + shell 预检）、release.yml（v* 标签发布）
 ```
 
-`internal/sysinfo` 里的平台相关文件：
+`internal/platform` 里的平台相关文件：
 
 | 文件 | 内容 |
 | --- | --- |
@@ -120,7 +120,7 @@ transform 照常执行；它不替代任何已有语义来源，也应尽量少�
 序列直接写出，不经过 transform。`Attach` 把 git 子进程直接接到控制台。
 终端配置支持热更新：`NoColor` / `Width` / `Transform` 直接赋值，`SetRainbow` 重新抽取彩虹，
 `Refresh` 重新探测 tty 与宽度（`Render` 每次输出前都会调用一次），
-所以窗口大小变化后不需要重建 Console。`sysinfo.ColorEnabled` 仍是唯一的颜色判定。
+所以窗口大小变化后不需要重建 Console。`platform.ColorEnabled` 仍是唯一的颜色判定。
 测试用 `console.NewWith` 注入 `bytes.Buffer`，不要依赖真实终端。
 
 ### 工作区与配置
@@ -521,7 +521,7 @@ go test ./...
     保证符号链接用例因权限跳过时，「链接指向目录算项目」仍然有覆盖。
   - 两个用例在建链成功后都会再 `os.Stat` 一次，确认链接**能跟随**；跟随失败就 skip
     （原因见坑 19）。
-- `internal/sysinfo/sysinfo_test.go` 的 `TestColorEnabled` 钉住颜色开关的三个条件。
+- `internal/platform/platform_test.go` 的 `TestColorEnabled` 钉住颜色开关的三个条件。
 - `internal/console/console_test.go`：`Paint` 的三种颜色开关、带来源标识的 `Transform`
   对 `Print` / `Println` / `Writer` 的统一加工、`TestRawSourceBypassesTransform` 钉住
   `SourceRaw` 连自定义 transform 都不调用、默认 transform 按来源给整段同色的输出上色，
@@ -615,7 +615,7 @@ go test ./...
   与 `install_test.sh` 的用例。
   若 shell 自带补全（如 zsh），同步 `complete` 子命令的候选类型与 `TestScriptSyntax` 的解析用例。
   PowerShell 系模板的输出必须纯 ASCII（`TestPowerShellTemplateIsASCII` 会拦），原因见坑 1。
-- 加平台相关函数：放 `internal/sysinfo` 的 `*_windows.go` / `*_posix.go`，用构建标签隔开；
+- 加平台相关函数：放 `internal/platform` 的 `*_windows.go` / `*_posix.go` / `*_other.go`，用构建标签隔开；
   其余逻辑必须能在任意平台 `go test`。
 - 改节假日接口或字段：同步 `primaryEvents` / `collectEvents` / `holidayCNEvents` /
   `predictedEvents`、缓存结构并递增版本、相关测试、README。新增来源要同时定义缓存新鲜期。

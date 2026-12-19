@@ -721,13 +721,13 @@ gowork/
 │   ├── holiday/         节假日查询、缓存与「节日 / 假期」行文案
 │   ├── clone/           仓库地址识别、仓库名推断、git clone
 │   ├── shell/           gowork init 的 shell 集成模板（sh / fish / powershell / zsh）
-│   └── sysinfo/         颜色开关、VT 与磁盘空间
+│   └── platform/        颜色开关、VT 与磁盘空间
 ├── install.sh           下载或构建二进制并安装，配置 PATH 与 shell 集成
 ├── install.ps1          Windows 安装脚本，同上
 └── .github/workflows/   CI 与发布
 ```
 
-平台相关的只有 `sysinfo` 里的 `EnableVT` 与 `DiskUsage`，用构建标签隔开；
+平台相关的只有 `platform` 里的 `EnableVT` 与 `DiskUsage`，用构建标签隔开；
 其余包与平台无关，可在任意平台 `go test`。
 
 ## 开发

@@ -14,7 +14,7 @@ import (
 	"golang.org/x/term"
 
 	"gowork/internal/config"
-	"gowork/internal/sysinfo"
+	"gowork/internal/platform"
 )
 
 // Source 标识一段输出由程序的哪个部分产生，便于 transform 按部分做差异化处理。
@@ -79,7 +79,7 @@ type Console struct {
 
 // New 绑定标准输出与标准错误，并开启 Windows 控制台的 ANSI 解析与 UTF-8 代码页。
 func New() *Console {
-	sysinfo.EnableVT()
+	platform.EnableVT()
 	c := &Console{
 		stdout:    os.Stdout,
 		stderr:    os.Stderr,
@@ -285,7 +285,7 @@ func (c *Console) defaultTransform(source Source, text string) string {
 
 // colorEnabled 是颜色开关的唯一判定：该流是真实终端、未传 --no-color、NO_COLOR 为空。
 func (c *Console) colorEnabled(isTTY bool) bool {
-	return sysinfo.ColorEnabled(isTTY, c.NoColor)
+	return platform.ColorEnabled(isTTY, c.NoColor)
 }
 
 // write 是所有标准输出/错误写出的终点。SourceRaw 表示文本已由调用方处理完毕，

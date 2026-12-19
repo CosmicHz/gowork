@@ -1,7 +1,7 @@
-// Package sysinfo 放跨平台的系统信息辅助函数；平台相关部分在
-// console_*.go 与 disk_*.go 里，用构建标签二选一。
-// 控制台的读写与终端状态由 internal/console 负责，这里只提供它需要的判定与数据。
-package sysinfo
+// Package platform 提供与操作系统平台相关的原语：颜色开关判定、VT 开启与
+// 磁盘空间；平台相关部分在 console_*.go、disk_*.go 与 mount_*.go 里，
+// 用构建标签选择。控制台的读写与终端状态由 internal/console 负责。
+package platform
 
 import "os"
 
