@@ -177,7 +177,7 @@ func TestHolidayLine(t *testing.T) {
 		want string
 	}{
 		{"取数失败", Holiday{Name: "数据获取失败", Icon: "⚠️"}, "数据获取失败⚠️"},
-		{"就是今天", Holiday{Known: true, Date: now, Name: "国庆节", Icon: "🇨🇳"}, "就是今天！快乐！"},
+		{"就是今天", Holiday{Known: true, Date: now, Name: "国庆节", Icon: "🇨🇳"}, "就是今天！"},
 		{"就在明天", Holiday{Known: true, Date: now.AddDate(0, 0, 1), Name: "元旦", Icon: "🎉"}, "就在明天！"},
 		{"三天内", Holiday{Known: true, Date: now.AddDate(0, 0, 3), Name: "元旦", Icon: "🎉"}, "还有 3 天，倒计时开始！"},
 		{"三天外", Holiday{Known: true, Date: now.AddDate(0, 0, 76), Name: "元旦", Icon: "🎉"}, "还有 76 天"},

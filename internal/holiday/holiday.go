@@ -275,7 +275,7 @@ func Line(h Holiday, now time.Time) string {
 	var msg string
 	switch {
 	case days == 0:
-		msg = "就是今天！快乐！"
+		msg = "就是今天！"
 	case days == 1:
 		msg = "就在明天！"
 	case days <= 3:
