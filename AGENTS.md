@@ -52,7 +52,7 @@ internal/
   fileutil/            用户文件的原子替换写入（WriteFileAtomic；Windows 上目标被占用时短暂重试）
   project/             List、Resolve、IndexPattern、prefixMatches、GitInfo
   render/              仪表盘布局、row / rule / printRecent、宽度计算与截断
-  holiday/             接口请求、事件整理与挑选、缓存、节日图标、节气查表、"节日"行文案
+  holiday/             接口请求、事件整理与挑选、缓存、节日图标、节气查表、本地预测、"节日"行文案
   clone/               地址识别、仓库名推断与校验、git clone 直连控制台
   shell/               Init（switch）、sh / fish / powershell / zsh 模板（zsh 含补全）
   platform/            ColorEnabled、EnableVT、DiskUsage、TryLockFile（跨平台）
@@ -311,7 +311,7 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
   每年一个文件，只含法定节假日；只收 `isOffDay: true` 的日期作为 `rest`，
   调休上班日（`false`）忽略。年份按国务院文件标题计算，12 月的日期可能落在下一年，
   所以并发抓取**当前年与下一年**，只要有一个年份成功就算成功（次年文件在排期公布前通常不存在）。
-- 后备二：本地规则（`lunar.go` 的 `predictedEvents`）：
+- 后备二：本地规则（`predict.go` 的 `predictedEvents`；农历换算在 `lunar.go`）：
   - 元旦、端午、清明按节日日期的星期预测：周一 / 周五 / 周六 / 周日与周末连休 3 天不调休；
     周二借用前一个周日、节前周六补班；周三只放当天；周四借用后一个周六、节后周日补班。
   - 春节按年初一的星期预测（`springFestivalArrangement`）：周一 9 天（除夕起）、
@@ -540,11 +540,12 @@ go test ./...
   `TestHolidayCNBothYearsFail` 覆盖年度文件的解析与年份容错，
   `TestPredictedEvents` 钉住本地规则产出的放假与调休日期，`TestNextIgnoresOldLocalCache`
   验证新鲜或过期的旧本地缓存都不会恢复已移除的预测。
-- `internal/holiday/predict_test.go`：`TestChineseNewYear` 用 2025–2035 的已知春节日期
-  校验农历年表；`TestNewYearArrangement` 覆盖元旦的七种星期分支；
+- `internal/holiday/predict_test.go`：`TestNewYearArrangement` 覆盖元旦的七种星期分支；
   `TestSpringFestivalArrangement` 用 2025–2027 官方安排与未来年份覆盖春节的七种分支；
-  `TestDuanwuDate` / `TestMidAutumnDate` 用已知年份校验农历五月初五、八月十五的公历日期；
   `TestMergePredictions` 钉住「官方已有放假时跳过同次预测、只有节日时用预测补齐」。
+- `internal/holiday/lunar_test.go`：`TestChineseNewYear` 用 2025–2035 的已知春节日期
+  校验农历年表；`TestDuanwuDate` / `TestMidAutumnDate` 用已知年份校验农历五月初五、
+  八月十五的公历日期（含闰月影响）。
 - `internal/holiday/local_test.go`：`TestReadLocalHolidays` 覆盖可信/后备文件的解析、
   非法条目、缺失与 TOML 损坏；`TestMergeForDisplay` 钉住可信文件只补网络缺口、
   可信节日优先于内置预测；`TestMergeFallback` 钉住后备文件覆盖内置规则；
@@ -666,7 +667,8 @@ go test ./...
   其余逻辑必须能在任意平台 `go test`。
 - 改节假日接口或字段：同步 `primaryEvents` / `collectEvents` / `holidayCNEvents` /
   `predictedEvents`、缓存结构并递增版本、相关测试、README。新增来源要同时定义缓存新鲜期。
-  改本地预测规则时同步 `lunar.go` 与 `predict_test.go`；农历年表只覆盖 2025–2100。
+  改本地预测规则时同步 `predict.go` 与 `predict_test.go`；
+  改农历年表或换算时同步 `lunar.go` 与 `lunar_test.go`；农历年表只覆盖 2025–2100。
   改节气数据时重跑 `solarterm_gen.go` 生成 `solarterm_table.go`（不要手改生成文件），
   并同步 `solarterm.go` / `solarterm_test.go`；节气表只覆盖 1900–2100。
   改本地文件时同步 `local.go` 与 `local_test.go`；改展示规则时同步
