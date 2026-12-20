@@ -118,12 +118,16 @@ func chineseNewYear(year int) (time.Time, bool) {
 	return d, true
 }
 
-// predictedEvents 生成当前年与下一年的元旦、端午、春节、清明预测。
-// 春节、端午超出农历年表范围时跳过（不影响元旦与清明）。清明日期来自节气表。
+// predictedEvents 生成当前年与下一年的本地预测。
+// 元旦、春节、端午、清明预测放假与调休；劳动节、国庆节、中秋节暂时只预测日期，
+// 视作不放假（festival）。
+// 春节、端午、中秋超出农历年表范围时跳过；清明超出节气表范围时跳过。
 func predictedEvents(now time.Time) []cachedHolidayEvent {
 	var events []cachedHolidayEvent
 	for year := now.Year(); year <= now.Year()+1; year++ {
 		events = append(events, newYearArrangement(year)...)
+		events = append(events, festivalEvent("劳动节", time.Date(year, time.May, 1, 0, 0, 0, 0, time.Local)))
+		events = append(events, festivalEvent("国庆节", time.Date(year, time.October, 1, 0, 0, 0, 0, time.Local)))
 		if qm, ok := qingmingDate(year); ok {
 			events = append(events, singleDayHolidayArrangement("清明节", qm)...)
 		}
@@ -132,18 +136,32 @@ func predictedEvents(now time.Time) []cachedHolidayEvent {
 			if duanwu, ok := lunarFifthMonthFifth(year, cny); ok {
 				events = append(events, singleDayHolidayArrangement("端午节", duanwu)...)
 			}
+			if midAutumn, ok := lunarMonthDay(year, 8, 15, cny); ok {
+				events = append(events, festivalEvent("中秋节", midAutumn))
+			}
 		}
 	}
 	return normalizeEvents(events)
 }
 
-// lunarFifthMonthFifth 返回农历五月初五（端午节）的公历日期。
-func lunarFifthMonthFifth(year int, cny time.Time) (time.Time, bool) {
+// festivalEvent 构造一个只有日期、不涉及放假的节日事件。
+func festivalEvent(name string, day time.Time) cachedHolidayEvent {
+	return cachedHolidayEvent{Date: day.Format(time.DateOnly), Name: name, Type: "festival"}
+}
+
+// lunarMonthDay 返回农历某年某月某日的公历日期；超出农历年表范围时 ok=false。
+// cny 是同一农历年的正月初一，由调用方算好传入，避免重复推算。
+func lunarMonthDay(year, month, day int, cny time.Time) (time.Time, bool) {
 	if year < lunarBaseYear || year >= lunarBaseYear+len(lunarYearInfo) {
 		return time.Time{}, false
 	}
-	days := lunarDaysBeforeMonth(lunarYearInfo[year-lunarBaseYear], 5)
-	return cny.AddDate(0, 0, days+4), true
+	days := lunarDaysBeforeMonth(lunarYearInfo[year-lunarBaseYear], month)
+	return cny.AddDate(0, 0, days+day-1), true
+}
+
+// lunarFifthMonthFifth 返回农历五月初五（端午节）的公历日期。
+func lunarFifthMonthFifth(year int, cny time.Time) (time.Time, bool) {
+	return lunarMonthDay(year, 5, 5, cny)
 }
 
 // newYearArrangement 预测某年元旦的放假与调休。
@@ -154,7 +172,7 @@ func newYearArrangement(year int) []cachedHolidayEvent {
 	return singleDayHolidayArrangement("元旦", jan1)
 }
 
-// singleDayHolidayArrangement 按元旦使用的周末拼接规则，预测一个单日节日。
+// singleDayHolidayArrangement 预测一个单日节假日的调休。
 // 规则是一个保守的本地兜底，不代表国务院最终公布的年度安排。
 func singleDayHolidayArrangement(name string, day time.Time) []cachedHolidayEvent {
 	switch day.Weekday() {
@@ -181,7 +199,6 @@ func singleDayHolidayArrangement(name string, day time.Time) []cachedHolidayEven
 }
 
 // springFestivalArrangement 按年初一的星期预测春节放假与调休。
-// 规则来自 2025–2027 的官方安排，只依赖年初一是周几：
 //   - 周一：除夕起 9 天，节前周六、节后周六补班；
 //   - 周二：同 2026，除夕前一天（周日）起 9 天，节前周六、节后周六补班；
 //   - 周三、四、五：除夕起 8 天，节前周日、节后周六补班；

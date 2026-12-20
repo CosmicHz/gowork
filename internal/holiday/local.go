@@ -133,12 +133,15 @@ func coveredBy(events []cachedHolidayEvent, target cachedHolidayEvent, types map
 }
 
 // needsPrediction 判断展示合并是否还需要本地预测：官方事件与可信文件都没有
-// 覆盖当前年与下一年的元旦、春节、端午、清明时才算需要。判定与 mergeForDisplay 一致：
+// 覆盖当前年与下一年会预测的节日时才算需要。判定与 mergeForDisplay 一致：
 // 官方有 rest、或可信文件有任意记录，都视为已覆盖。
+// 覆盖的节日与 predictedEvents 一致：元旦、劳动节、国庆节、清明、春节、端午、中秋。
 func needsPrediction(official, trusted []cachedHolidayEvent, now time.Time) bool {
 	for year := now.Year(); year <= now.Year()+1; year++ {
 		days := []cachedHolidayEvent{
 			predictionTarget("元旦", time.Date(year, time.January, 1, 0, 0, 0, 0, time.Local)),
+			predictionTarget("劳动节", time.Date(year, time.May, 1, 0, 0, 0, 0, time.Local)),
+			predictionTarget("国庆节", time.Date(year, time.October, 1, 0, 0, 0, 0, time.Local)),
 		}
 		if qm, ok := qingmingDate(year); ok {
 			days = append(days, predictionTarget("清明节", qm))
@@ -147,6 +150,9 @@ func needsPrediction(official, trusted []cachedHolidayEvent, now time.Time) bool
 			days = append(days, predictionTarget("春节", cny))
 			if duanwu, ok := lunarFifthMonthFifth(year, cny); ok {
 				days = append(days, predictionTarget("端午节", duanwu))
+			}
+			if midAutumn, ok := lunarMonthDay(year, 8, 15, cny); ok {
+				days = append(days, predictionTarget("中秋节", midAutumn))
 			}
 		}
 		for _, target := range days {

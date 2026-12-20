@@ -17,11 +17,13 @@ func dateList(events []cachedHolidayEvent, typ string) []string {
 	return dates
 }
 
-// coveredFestivals 构造覆盖当前年与下一年四个预测节日的官方事件。
+// coveredFestivals 构造覆盖当前年与下一年所有预测节日的官方事件。
 func coveredFestivals(now time.Time) []cachedHolidayEvent {
 	var events []cachedHolidayEvent
 	for year := now.Year(); year <= now.Year()+1; year++ {
 		events = append(events, predictionTarget("元旦", time.Date(year, time.January, 1, 0, 0, 0, 0, time.Local)))
+		events = append(events, predictionTarget("劳动节", time.Date(year, time.May, 1, 0, 0, 0, 0, time.Local)))
+		events = append(events, predictionTarget("国庆节", time.Date(year, time.October, 1, 0, 0, 0, 0, time.Local)))
 		if qm, ok := qingmingDate(year); ok {
 			events = append(events, predictionTarget("清明节", qm))
 		}
@@ -32,6 +34,9 @@ func coveredFestivals(now time.Time) []cachedHolidayEvent {
 		events = append(events, predictionTarget("春节", cny))
 		if duanwu, ok := lunarFifthMonthFifth(year, cny); ok {
 			events = append(events, predictionTarget("端午节", duanwu))
+		}
+		if midAutumn, ok := lunarMonthDay(year, 8, 15, cny); ok {
+			events = append(events, predictionTarget("中秋节", midAutumn))
 		}
 	}
 	return events
@@ -141,6 +146,25 @@ func TestDuanwuDate(t *testing.T) {
 		got, ok := lunarFifthMonthFifth(year, cny)
 		if !ok || got.Format(time.DateOnly) != want {
 			t.Errorf("lunarFifthMonthFifth(%d) = %v, %v; 想要 %s", year, got, ok, want)
+		}
+	}
+}
+
+func TestMidAutumnDate(t *testing.T) {
+	cases := map[int]string{
+		2025: "2025-10-06",
+		2026: "2026-09-25",
+		2027: "2027-09-15",
+		2028: "2028-10-03",
+	}
+	for year, want := range cases {
+		cny, ok := chineseNewYear(year)
+		if !ok {
+			t.Fatalf("chineseNewYear(%d) 不可用", year)
+		}
+		got, ok := lunarMonthDay(year, 8, 15, cny)
+		if !ok || got.Format(time.DateOnly) != want {
+			t.Errorf("lunarMonthDay(%d, 8, 15) = %v, %v; 想要 %s", year, got, ok, want)
 		}
 	}
 }

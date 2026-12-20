@@ -323,9 +323,12 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
   - 春节日期来自 `lunarYearInfo`，超出范围时跳过。
   - 清明日期来自节气表（`solarterm.go` 的 `qingmingDate`），超出表范围（1900–2100）时跳过；
     放假与调休和元旦、端午一样按单日拼接规则预测。
-  - 劳动节、国庆节等不做本地放假预测。
-  - 预测会同时产出 `rest` 与 `work` 事件；`eventMaps` 忽略 `work`，
-    `restRun` 仍然只数 `rest`，所以 `work` 只影响缓存内容与测试。
+  - 劳动节（5/1）、国庆节（10/1）按固定公历月日，中秋节（八月十五）按 `lunarYearInfo`
+    推算（`lunarMonthDay`）；这三者**暂时只产出 `festival` 事件、视作不放假**，
+    不预测放假与调休。中秋超出农历年表范围时跳过。
+  - 预测会同时产出 `rest`、`work` 与 `festival` 事件；`eventMaps` 忽略 `work` 与 `festival`
+    的放假含义，`restRun` 仍然只数 `rest`，所以 `work` 只影响缓存内容与测试，
+    `festival` 只影响「节日」行的选择。
 - `collectEvents` 只收 `legal_rest`、`solar_festival`、`lunar_festival`；
   忽略 `legal_workday_adjust`（调休上班）与 `solar_term`（节气）。去重后按日期、类型排序。
   注意：网络返回的 `solar_term` 不展示，但清明仍会由内置节气表补成 `rest` 预测（见上）。
@@ -540,6 +543,7 @@ go test ./...
 - `internal/holiday/predict_test.go`：`TestChineseNewYear` 用 2025–2035 的已知春节日期
   校验农历年表；`TestNewYearArrangement` 覆盖元旦的七种星期分支；
   `TestSpringFestivalArrangement` 用 2025–2027 官方安排与未来年份覆盖春节的七种分支；
+  `TestDuanwuDate` / `TestMidAutumnDate` 用已知年份校验农历五月初五、八月十五的公历日期；
   `TestMergePredictions` 钉住「官方已有放假时跳过同次预测、只有节日时用预测补齐」。
 - `internal/holiday/local_test.go`：`TestReadLocalHolidays` 覆盖可信/后备文件的解析、
   非法条目、缺失与 TOML 损坏；`TestMergeForDisplay` 钉住可信文件只补网络缺口、
@@ -550,8 +554,8 @@ go test ./...
   `TestSolarTermOutOfRange` 钉住 1900–2100 之外与下标越界返回 `ok=false`；
   `TestSolarTermsInYear` 钉住整年 24 个节气数量、递增、月份归属；
   `TestQingmingDate` 与 `TestQingmingEnterDays`（断网时 3 月 30 日应把 4 月 4 日起的清明
-  作为假期显示、`Days` 为 3）。`cache_test.go` 的 `TestPredictedEvents` 已把清明的
-  `rest` 区间纳入断言。
+  作为假期显示、`Days` 为 3）。`cache_test.go` 的 `TestPredictedEvents` 把清明的 `rest`
+  区间与劳动节、国庆节、中秋节的 `festival` 一并对齐断言。
 - `internal/render/render_test.go` 的 `TestPrintHolidaySummary` 钉住两行显示规则
   （节日早于假期才两行、只有假期时一行、失败占位）。
 - `install_test.sh`（仓库根目录）：不执行安装，只 source `install.sh` 里

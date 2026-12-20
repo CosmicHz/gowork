@@ -519,18 +519,21 @@ func TestPredictedEvents(t *testing.T) {
 
 	rest := make(map[string]string)
 	work := make(map[string]string)
+	festival := make(map[string]string)
 	for _, e := range events {
 		switch e.Type {
 		case "rest":
 			rest[e.Date] = e.Name
 		case "work":
 			work[e.Date] = e.Name
+		case "festival":
+			festival[e.Date] = e.Name
 		default:
-			t.Errorf("%s 的类型 = %q, 想要 rest 或 work", e.Date, e.Type)
+			t.Errorf("%s 的类型 = %q, 想要 rest / work / festival", e.Date, e.Type)
 		}
 	}
 
-	// 本地预测元旦、端午、春节、清明的放假与调休。
+	// 本地预测元旦、端午、春节、清明的放假与调休；劳动节、国庆节、中秋只预测日期。
 	wantRest := map[string]string{
 		"2026-01-01": "元旦", "2026-01-02": "元旦", "2026-01-03": "元旦",
 		"2026-02-15": "春节", "2026-02-16": "春节", "2026-02-17": "春节",
@@ -551,6 +554,10 @@ func TestPredictedEvents(t *testing.T) {
 		"2026-02-14": "春节", "2026-02-28": "春节",
 		"2027-01-31": "春节", "2027-02-14": "春节",
 	}
+	wantFestival := map[string]string{
+		"2026-05-01": "劳动节", "2026-10-01": "国庆节", "2026-09-25": "中秋节",
+		"2027-05-01": "劳动节", "2027-10-01": "国庆节", "2027-09-15": "中秋节",
+	}
 
 	if len(rest) != len(wantRest) {
 		t.Errorf("放假日数 = %d, 想要 %d：%+v", len(rest), len(wantRest), rest)
@@ -566,6 +573,14 @@ func TestPredictedEvents(t *testing.T) {
 	for date, name := range wantWork {
 		if work[date] != name {
 			t.Errorf("%s 调休 = %q, 想要 %q", date, work[date], name)
+		}
+	}
+	if len(festival) != len(wantFestival) {
+		t.Errorf("节日数 = %d, 想要 %d：%+v", len(festival), len(wantFestival), festival)
+	}
+	for date, name := range wantFestival {
+		if festival[date] != name {
+			t.Errorf("%s 节日 = %q, 想要 %q", date, festival[date], name)
 		}
 	}
 }
