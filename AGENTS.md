@@ -52,7 +52,7 @@ internal/
   fileutil/            用户文件的原子替换写入（WriteFileAtomic；Windows 上目标被占用时短暂重试）
   project/             List、Resolve、IndexPattern、prefixMatches、GitInfo
   render/              仪表盘布局、row / rule / printRecent、宽度计算与截断
-  holiday/             接口请求、事件整理与挑选、缓存、节日图标、"节日"行文案
+  holiday/             接口请求、事件整理与挑选、缓存、节日图标、节气查表、"节日"行文案
   clone/               地址识别、仓库名推断与校验、git clone 直连控制台
   shell/               Init（switch）、sh / fish / powershell / zsh 模板（zsh 含补全）
   platform/            ColorEnabled、EnableVT、DiskUsage、TryLockFile（跨平台）
@@ -282,6 +282,25 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
   - 条目字段 `date` / `name` / `type` / `days`；`type` 只接受 `festival` 与 `rest`，
     `festival` 固定单日，`rest` 用 `days` 展开连续日期（缺省 1，最大 60）。
   - 文件缺失、TOML 损坏或单条非法时忽略，不影响网络数据。
+- 节气查表（`solarterm.go` + `solarterm_table.go`）：
+  - `solarterm_table.go` 是生成文件，由 `solarterm_gen.go`（`//go:build ignore`，
+    不参与构建）从 icyndate 仓库的 `fixtures/solar-terms-1900-2100.json` 生成，
+    覆盖 1900–2100。改动数据时重跑生成器，不要手改：
+    `go run solarterm_gen.go -out solarterm_table.go`。
+  - 生成器默认从在线地址取数据（`defaultSource`，走 fastly.jsdelivr.net 镜像 GitHub 内容，
+    与 holiday-cn 后备源同一镜像，受限网络下比 raw.githubusercontent.com 更稳），
+    不依赖本地路径。需要离线或验证时可 `-src <本地文件或任意URL>` 覆盖。
+  - 表只存**东八区的公历日**，每项一个字节，形状为 `[201][24]uint8`（一年一行）；
+    月由节气下标推出（下标 i 恒在 i/2+1 月，顺序见 `solarTermNames`）。
+    数据源里的 `instant` 精确到秒，但判断节气日只需日期，生成时直接取字符串日期部分，不做时区换算。
+  - 查表只需一次减法：`solarTermDays[year-1900][index]` 即当天，不需要乘法或按长度反推年数。
+  - 查表 API：`solarTermDate(year, index)` / `solarTermsInYear(year)` / `qingmingDate(year)`，
+    越界（1900–2100 之外、下标越界）返回 `ok=false`。
+  - 目前只把**清明**接进预测（`qingmingDate` → 单日拼接规则，产出 `rest`/`work`），因为它是
+    唯一影响法定放假的节气；其余节气仅可查，不参与展示与放假推算。
+  - 坑：节气「日期」按北京时间定义。曾想按机器时区构造日期，但 2026 立春在 UTC 是 2 月 3 日，
+    会让非东八区机器的日期漂一天；因此表里存的就是北京时间日期，`solarTermDate` 直接按
+    「该年该月第几天」构造，不随时区变化。
 - 主接口：`https://uapis.cn/api/v1/misc/holiday-calendar`，按天查询今天。
 - 主接口请求参数：`date=<今天>`、`holiday_type=all`、`include_nearby=true`、`nearby_limit=30`。
   **不传 `exclude_past`**：它按服务端真实“今天”过滤，与传入的 `date` 无关。
@@ -293,20 +312,23 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
   调休上班日（`false`）忽略。年份按国务院文件标题计算，12 月的日期可能落在下一年，
   所以并发抓取**当前年与下一年**，只要有一个年份成功就算成功（次年文件在排期公布前通常不存在）。
 - 后备二：本地规则（`lunar.go` 的 `predictedEvents`）：
-  - 元旦、端午按节日日期的星期预测：周一 / 周五 / 周六 / 周日与周末连休 3 天不调休；
+  - 元旦、端午、清明按节日日期的星期预测：周一 / 周五 / 周六 / 周日与周末连休 3 天不调休；
     周二借用前一个周日、节前周六补班；周三只放当天；周四借用后一个周六、节后周日补班。
   - 春节按年初一的星期预测（`springFestivalArrangement`）：周一 9 天（除夕起）、
     周二 9 天（除夕前一天起）、周三至周五 8 天（除夕起）、周六 9 天（除夕起）、
     周日 8 天（除夕起）；补班日按规则取节前周六 / 周日与节后周六 / 周日。
     规则用 2025–2027 的官方安排校准。
-  - 端午按 `lunarYearInfo` 计算农历五月初五；元旦、端午复用单日节日的周末拼接规则；
-  - 春节和端午日期来自 `lunarYearInfo`（2025–2100 的农历年表）；
-    超出范围时跳过这两项预测。
+  - 端午日期来自 `lunarYearInfo`（2025–2100 的农历年表），超出范围时跳过；
+    端午与清明复用单日节日的周末拼接规则（`singleDayHolidayArrangement`）。
+  - 春节日期来自 `lunarYearInfo`，超出范围时跳过。
+  - 清明日期来自节气表（`solarterm.go` 的 `qingmingDate`），超出表范围（1900–2100）时跳过；
+    放假与调休和元旦、端午一样按单日拼接规则预测。
   - 劳动节、国庆节等不做本地放假预测。
   - 预测会同时产出 `rest` 与 `work` 事件；`eventMaps` 忽略 `work`，
     `restRun` 仍然只数 `rest`，所以 `work` 只影响缓存内容与测试。
 - `collectEvents` 只收 `legal_rest`、`solar_festival`、`lunar_festival`；
   忽略 `legal_workday_adjust`（调休上班）与 `solar_term`（节气）。去重后按日期、类型排序。
+  注意：网络返回的 `solar_term` 不展示，但清明仍会由内置节气表补成 `rest` 预测（见上）。
 - 挑选：`Next` 保持“放假日优先”的旧行为；仪表盘改用 `Summary`，分别取最近的
   `festival` 与最近的 `rest`，由 render 决定显示一行还是「节日 / 假期」两行。
 - 放假天数用 `restRun` 算**整段**长度：从选中日期向前找到假期开头再向后数，
@@ -523,6 +545,13 @@ go test ./...
   非法条目、缺失与 TOML 损坏；`TestMergeForDisplay` 钉住可信文件只补网络缺口、
   可信节日优先于内置预测；`TestMergeFallback` 钉住后备文件覆盖内置规则；
   `TestSummary` 钉住「节日 / 假期」分别取最近事件。
+- `internal/holiday/solarterm_test.go`：`TestSolarTermTableShape` 钉住表长 201×24；
+  `TestSolarTermDates` 用 1900/2024–2027/2100 的已知日期校验查表（清明、立春、冬至、小寒）；
+  `TestSolarTermOutOfRange` 钉住 1900–2100 之外与下标越界返回 `ok=false`；
+  `TestSolarTermsInYear` 钉住整年 24 个节气数量、递增、月份归属；
+  `TestQingmingDate` 与 `TestQingmingEnterDays`（断网时 3 月 30 日应把 4 月 4 日起的清明
+  作为假期显示、`Days` 为 3）。`cache_test.go` 的 `TestPredictedEvents` 已把清明的
+  `rest` 区间纳入断言。
 - `internal/render/render_test.go` 的 `TestPrintHolidaySummary` 钉住两行显示规则
   （节日早于假期才两行、只有假期时一行、失败占位）。
 - `install_test.sh`（仓库根目录）：不执行安装，只 source `install.sh` 里
@@ -634,6 +663,8 @@ go test ./...
 - 改节假日接口或字段：同步 `primaryEvents` / `collectEvents` / `holidayCNEvents` /
   `predictedEvents`、缓存结构并递增版本、相关测试、README。新增来源要同时定义缓存新鲜期。
   改本地预测规则时同步 `lunar.go` 与 `predict_test.go`；农历年表只覆盖 2025–2100。
+  改节气数据时重跑 `solarterm_gen.go` 生成 `solarterm_table.go`（不要手改生成文件），
+  并同步 `solarterm.go` / `solarterm_test.go`；节气表只覆盖 1900–2100。
   改本地文件时同步 `local.go` 与 `local_test.go`；改展示规则时同步
   `render.go` 的 `printHolidaySummary`、`render_test.go` 与 README 的仪表盘说明。
 - 加命令行选项：在 `internal/cli/registerFlags` 里用 pflag 的 `XxxVarP` 注册（带值选项

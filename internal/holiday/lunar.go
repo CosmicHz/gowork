@@ -118,12 +118,15 @@ func chineseNewYear(year int) (time.Time, bool) {
 	return d, true
 }
 
-// predictedEvents 生成当前年与下一年的元旦、端午、春节预测。
-// 超出农历年表范围时跳过端午和春节，不影响元旦。
+// predictedEvents 生成当前年与下一年的元旦、端午、春节、清明预测。
+// 春节、端午超出农历年表范围时跳过（不影响元旦与清明）。清明日期来自节气表。
 func predictedEvents(now time.Time) []cachedHolidayEvent {
 	var events []cachedHolidayEvent
 	for year := now.Year(); year <= now.Year()+1; year++ {
 		events = append(events, newYearArrangement(year)...)
+		if qm, ok := qingmingDate(year); ok {
+			events = append(events, singleDayHolidayArrangement("清明节", qm)...)
+		}
 		if cny, ok := chineseNewYear(year); ok {
 			events = append(events, springFestivalArrangement(cny)...)
 			if duanwu, ok := lunarFifthMonthFifth(year, cny); ok {

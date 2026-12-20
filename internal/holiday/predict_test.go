@@ -17,11 +17,14 @@ func dateList(events []cachedHolidayEvent, typ string) []string {
 	return dates
 }
 
-// coveredFestivals 构造覆盖当前年与下一年三个预测节日的官方事件。
+// coveredFestivals 构造覆盖当前年与下一年四个预测节日的官方事件。
 func coveredFestivals(now time.Time) []cachedHolidayEvent {
 	var events []cachedHolidayEvent
 	for year := now.Year(); year <= now.Year()+1; year++ {
 		events = append(events, predictionTarget("元旦", time.Date(year, time.January, 1, 0, 0, 0, 0, time.Local)))
+		if qm, ok := qingmingDate(year); ok {
+			events = append(events, predictionTarget("清明节", qm))
+		}
 		cny, ok := chineseNewYear(year)
 		if !ok {
 			continue
