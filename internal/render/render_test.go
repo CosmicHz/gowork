@@ -409,7 +409,7 @@ func TestWeekdayZH(t *testing.T) {
 		"2026-10-24": "星期六",
 	}
 	for date, want := range cases {
-		ts, err := time.ParseInLocation("2006-01-02", date, time.Local)
+		ts, err := time.ParseInLocation(time.DateOnly, date, time.Local)
 		if err != nil {
 			t.Fatal(err)
 		}

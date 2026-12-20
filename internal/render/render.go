@@ -21,6 +21,9 @@ const (
 	rowLabelWidth = 12
 	// bannerSuffixGap 是标题后缀与 logo 之间的空格数。
 	bannerSuffixGap = 2
+	// recentTimeLayout 是「最近活跃」里显示的月-日 时:分，如 12-19 14:30。
+	// time 包没有对应常量（time.Stamp 带星期/英文月份），所以在这里命名。
+	recentTimeLayout = "01-02 15:04"
 )
 
 const bannerArt = `██╗    ██╗ ██████╗ ██████╗ ██╗  ██╗
@@ -167,7 +170,7 @@ func (r *Renderer) Render(target string, projects []project.Project, warnings []
 	r.println(console.SourceGreeting, r.indent+greeting(now))
 	r.println(console.SourceDefault)
 
-	r.row("时间", now.Format("2006-01-02")+"  "+weekdayZH(now)+"  "+now.Format("15:04:05"))
+	r.row("时间", now.Format(time.DateOnly)+"  "+weekdayZH(now)+"  "+now.Format(time.TimeOnly))
 	r.row("位置", target)
 	r.row("项目", fmt.Sprintf("%d 个项目", len(projects)))
 
@@ -305,7 +308,7 @@ func (r *Renderer) printRecent(projects []project.Project) {
 			r.indent+
 				r.con.Paint(console.DarkGray, fmt.Sprintf("%2d  ", i+1))+
 				name+strings.Repeat(" ", pad)+
-				r.con.Paint(console.DarkGray, p.Mod.Format("01-02 15:04")))
+				r.con.Paint(console.DarkGray, p.Mod.Format(recentTimeLayout)))
 	}
 }
 

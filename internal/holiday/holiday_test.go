@@ -158,7 +158,7 @@ func TestParseHoliday(t *testing.T) {
 			if h.Name != c.wantName {
 				t.Errorf("Name = %q, 想要 %q", h.Name, c.wantName)
 			}
-			if got := h.Date.Format("2006-01-02"); got != c.wantDate {
+			if got := h.Date.Format(time.DateOnly); got != c.wantDate {
 				t.Errorf("Date = %q, 想要 %q", got, c.wantDate)
 			}
 			if h.Days != c.wantDays {
