@@ -171,10 +171,21 @@ function Install-FromSource {
         New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
         $exe = Join-Path $BinDir 'gowork.exe'
 
-        Write-Host "构建 $exe"
+        # 从源码构建时用 commit hash 作版本号；取不到（如源码包无 .git）就退回默认 dev。
+        $version = 'dev'
+        if (Get-Command git -ErrorAction SilentlyContinue) {
+            Push-Location $srcDir
+            try {
+                $hash = (git rev-parse --short HEAD 2>$null)
+                if ($LASTEXITCODE -eq 0 -and $hash) { $version = $hash.Trim() }
+            }
+            finally { Pop-Location }
+        }
+
+        Write-Host "构建 $exe（版本 $version）"
         Push-Location $srcDir
         try {
-            go build -trimpath -o $exe .\cmd\gowork
+            go build -trimpath -ldflags "-X gowork/internal/cli.Version=$version" -o $exe .\cmd\gowork
             if ($LASTEXITCODE -ne 0) { Fail '构建失败' }
         }
         finally {

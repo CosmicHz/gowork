@@ -526,8 +526,11 @@ install_from_source() {
 
     need go
     mkdir -p "$bin_dir" || die "无法创建安装目录：$bin_dir"
-    printf '构建 %s/gowork\n' "$bin_dir"
-    (cd "$src_dir" && go build -trimpath -o "$bin_dir/gowork" ./cmd/gowork) || die '构建失败'
+    # 从源码构建时用 commit hash 作版本号；取不到（如源码包无 .git）就退回默认 dev。
+    version=$(cd "$src_dir" && git rev-parse --short HEAD 2>/dev/null || true)
+    [ -n "$version" ] || version=dev
+    printf '构建 %s/gowork（版本 %s）\n' "$bin_dir" "$version"
+    (cd "$src_dir" && go build -trimpath -ldflags "-X gowork/internal/cli.Version=$version" -o "$bin_dir/gowork" ./cmd/gowork) || die '构建失败'
 }
 
 install_from_release() {

@@ -64,7 +64,7 @@ jobs:
           fi
 
           mkdir -p "$name"
-          go build -trimpath -ldflags '-s -w' -o "$name/$bin" ./cmd/gowork
+          go build -trimpath -ldflags "-s -w -X gowork/internal/cli.Version=${version}" -o "$name/$bin" ./cmd/gowork
 
           if [ "$GOOS" = windows ]; then
             zip -qr "$name.zip" "$name"

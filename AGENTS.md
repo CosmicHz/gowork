@@ -218,6 +218,13 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
   bool 选项，避免 `ErrHelp` 经 `fs.Output()` 把 Usage 写到 stderr。`cwd-file` 是内部选项，不列在帮助里。
   `gowork -h` 列出子命令，`work -h` 则列出位置项目名。`InvokeByShell` 通过 `--` 之前的
   `--__i-am-a-shell-function` 标记区分两种调用。
+- `--version` 与 `--help` 完全同构，只是打印版本而非帮助：`Options.Version` 置位后
+  `parseWith` 提前返回（忽略冲突参数），`Main` 在 `o.Help` 之后加一段对称的 `o.Version`
+  分支打印版本，`runSubcommand` 里也在 `leading.Help` 之后加了对称的 `leading.Version`。
+  因此二者优先级与位置规则一致：`-h --version` / `--version -h` 都显示帮助（`o.Help` 分支在前），
+  子命令之后的 `-h` / `--version` 同属该子命令参数、不被当选项。版本号来自
+  `cli.Version`（默认 `dev`），release 构建通过
+  `-ldflags "-X gowork/internal/cli.Version=<tag>"` 注入。
 - `work` 只接受一个位置项目名，`--` 之后的位置参数也按项目名处理；多写会列出多写的部分。
   直接运行 `gowork` 时，`--` 之后的位置参数仍报未知子命令，不会进入项目。
   项目名是否来自 `--` 用 `fs.ArgsLenAtDash() == 0` 判断（值为 0 说明终止符后面
@@ -228,7 +235,7 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
   （如 `-n`、`-p`、`--no-color`）。只对 `fs.Visit` 实际解析到的选项
   提示；项目名之后的选项也会算，`--` 之后的不算。`optionToken` /
   `optionConsumesNext` 直接读 pflag 的 `Lookup` / `ShorthandLookup` 与 `NoOptDefVal`。
-  `cwd-file` / shell 标记（shell 自动注入）与 `help` 不提示。
+  `cwd-file` / shell 标记（shell 自动注入）与 `help`、`version` 不提示。
   提示按用户实际拼写的选项名比较目录名，只给参数写法（如 `'--' -n`），
   不生成完整 `work` 命令；多个来源同名时只提示一次。这样用户原有的 `-w` / `-s` 会保留，
   不会在 `-w` 下生成与 `-w` 互斥的 `-s main`。
@@ -418,7 +425,9 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
 - 默认流程：从最新正式 release 下载对应平台产物（`gowork_<版本>_<系统>_<架构>.tar.gz` / `.zip`），
   用 `checksums.txt` 校验 sha256，解压后原子替换二进制；随后修改 PATH 与 shell 集成。
   `--from-source` / `-FromSource` 才走源码构建（当前目录是本仓库就直接构建，否则浅克隆，
-  构建目标 `./cmd/gowork`）。
+  构建目标 `./cmd/gowork`）。源码构建时用 `git rev-parse --short HEAD` 取 commit hash
+  作为版本号，经 `-ldflags "-X gowork/internal/cli.Version=<hash>"` 注入；取不到（无 .git）
+  时退回默认 `dev`。
 - 平台映射：`uname -s` 的 Linux / Darwin，`uname -m` 的 x86_64 / aarch64；Windows 读
   `PROCESSOR_ARCHITECTURE`（优先 `PROCESSOR_ARCHITEW6432`）。其他系统或架构报错并提示源码构建。
 - release 选择：默认先查 `/releases/latest`（只返回正式版，draft 与预发布都被跳过）；
@@ -477,7 +486,8 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
   `go run` 不依赖 `GOPATH/bin` 在 PATH 上，版本固定；摘要会列出 skipped 数量。
 - 非 Windows 平台额外跑 `sh ./install_test.sh`，覆盖 `install.sh` 的配置命令识别与替换。
 - `release.yml`：push `v*` 标签触发；先在 ubuntu 跑 vet + 测试，再交叉编译
-  linux/darwin/windows × amd64/arm64 六个产物（`./cmd/gowork`）；`-trimpath -ldflags '-s -w'`；
+  linux/darwin/windows × amd64/arm64 六个产物（`./cmd/gowork`）；
+  `-trimpath -ldflags "-s -w -X gowork/internal/cli.Version=<tag>"`（`<tag>` 去掉前导 `v`）；
   tar.gz（Windows 为 zip），命名 `gowork_<版本>_<系统>_<架构>`；
   汇总 `checksums.txt`，用 `softprops/action-gh-release` 发布并自动生成 release notes。
 - `release.yml` 用 `contains(github.ref_name, '-')` 自动把 alpha / beta / rc 标成 prerelease；

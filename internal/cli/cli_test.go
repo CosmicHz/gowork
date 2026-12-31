@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"gowork/internal/config"
+	"gowork/internal/console"
 	"gowork/internal/project"
 )
 
@@ -575,6 +577,39 @@ func TestParseHelp(t *testing.T) {
 	}
 }
 
+// TestParseVersion 钉住 --version 与 --help 一样优先：出现即忽略其余冲突参数。
+func TestParseVersion(t *testing.T) {
+	cases := [][]string{
+		{"--version"},
+		{"--version=true"},
+		{"--version", "--project", "x", "--recent", "2"},
+		{"--version", "--indent", "1"},
+		{"--version", "bot"},
+	}
+	for _, args := range cases {
+		o, err := parseForTest(t, args, config.DefaultConfig())
+		if err != nil {
+			t.Fatalf("解析 %v 失败：%v", args, err)
+		}
+		if !o.Version {
+			t.Errorf("%v 应设置 Version", args)
+		}
+	}
+}
+
+// TestRunSubcommandVersionBefore 钉住子命令前的 --version 也输出版本（与 -h 对称）。
+func TestRunSubcommandVersionBefore(t *testing.T) {
+	var out bytes.Buffer
+	con := console.NewWith(&out, io.Discard, false, false)
+	handled, err := runSubcommand([]string{"gowork", "--version", "init", "sh"}, con)
+	if !handled || err != nil {
+		t.Fatalf("runSubcommand = %v, %v；想要 handled 且无错误", handled, err)
+	}
+	if !strings.Contains(out.String(), "gowork ") {
+		t.Errorf("应输出版本，得到 %q", out.String())
+	}
+}
+
 // TestHelpHidesSubcommandsWhenShellInvoked 钉住经 shell 函数调用时帮助里不列子命令：
 // 那个位置被内部参数占住，init / complete 只会被当成项目名。
 func TestHelpHidesSubcommandsWhenShellInvoked(t *testing.T) {
@@ -629,6 +664,7 @@ func TestHelpOutput(t *testing.T) {
 		"-w, --workspace <DIR>",
 		"-n, --no-color",
 		"-h, --help",
+		"--version",
 		"init <SHELL>",
 		"complete <KIND>",
 		"projects",

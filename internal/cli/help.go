@@ -29,6 +29,7 @@ func writeHelp(w io.Writer, showSubcommands bool) {
 		{"-s, --scope <NAME>", "只查指定范围：主工作区、附加工作区或独立项目（与 -w 互斥）"},
 		{"-n, --no-color", "禁用 ANSI 颜色"},
 		{"-h, --help", "显示帮助并退出"},
+		{"--version", "显示版本并退出"},
 	})
 	fmt.Fprint(w, "\n范围示例：进入主工作区用 work -s main；查独立项目用 work -s standalone <项目>。\n")
 	if showSubcommands {

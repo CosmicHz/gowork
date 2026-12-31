@@ -111,6 +111,7 @@ _gowork() {
         '(-s --scope -w --workspace)'{-s,--scope}'[限定工作区或独立项目]:来源:->scopes' \
         '(-n --no-color)'{-n,--no-color}'[禁用 ANSI 颜色]' \
         '(-h --help)'{-h,--help}'[输出帮助]' \
+        '--version[输出版本]' \
         '(-c --cwd-file)'{-c,--cwd-file}'[成功后把目标目录写入文件]:文件:_files' \
         '*:项目:->projects'
 

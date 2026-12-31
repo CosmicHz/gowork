@@ -183,6 +183,7 @@ func TestZshTemplateIncludesCompletion(t *testing.T) {
 		"_arguments",
 		"complete projects",
 		"compdef _gowork work",
+		"--version",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("zsh 模板缺少 %q：\n%s", want, s)

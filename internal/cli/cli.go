@@ -22,6 +22,10 @@ import (
 	"gowork/internal/shell"
 )
 
+// Version 是本次构建的版本号，默认 "dev"。
+// 正式构建通过 -ldflags "-X gowork/internal/cli.Version=<版本>" 覆盖。
+var Version = "dev"
+
 // Options 是命令行解析结果 + 配置文件确定的运行选项。
 type Options struct {
 	Project   string
@@ -30,6 +34,7 @@ type Options struct {
 	Workspace string
 	Scope     string
 	Help      bool
+	Version   bool
 	Config    config.Config
 	// Args 是原始参数，用于识别“选项名与目录同名”的提示。
 	Args []string
@@ -59,6 +64,7 @@ func registerFlags(fs *pflag.FlagSet, o *Options, cfg config.Config) {
 	fs.StringVarP(&o.Scope, "scope", "s", "", "只查指定范围：主工作区、附加工作区或独立项目")
 	fs.BoolVarP(&o.Config.NoColor, "no-color", "n", cfg.NoColor, "禁用 ANSI 颜色")
 	fs.BoolVarP(&o.Help, "help", "h", false, "显示帮助并退出")
+	fs.BoolVar(&o.Version, "version", false, "显示版本并退出")
 
 	// shell 函数注入的隐藏标记：出现时忽略所有子命令。
 	// 名字刻意取得不会与工作区目录重名。
@@ -75,11 +81,11 @@ func registerFlags(fs *pflag.FlagSet, o *Options, cfg config.Config) {
 }
 
 // ignoredOption 判断选项是否不参与“选项名与目录同名”提示：
-// cwd-file 由 shell 函数自动注入，help 会直接退出；
+// cwd-file 由 shell 函数自动注入，help / version 会直接退出；
 // 索引短选项的歧义由 project.Resolve 负责，否则会重复提示。
 func ignoredOption(name string) bool {
 	switch name {
-	case "cwd-file", "help", shellMarker:
+	case "cwd-file", "help", "version", shellMarker:
 		return true
 	}
 	rest, ok := strings.CutPrefix(name, "index")
@@ -322,6 +328,10 @@ func parseWith(fs *pflag.FlagSet, args []string, cfg config.Config) (Options, er
 	if o.Help {
 		return o, nil
 	}
+	// 版本与帮助同理：出现即忽略其余参数。
+	if o.Version {
+		return o, nil
+	}
 
 	if err := validateScope(fs); err != nil {
 		return o, err
@@ -439,6 +449,10 @@ func runSubcommand(args []string, con *console.Console) (bool, error) {
 	}
 	if leading.Help {
 		writeHelp(con.Writer(console.SourceHelp), true)
+		return true, nil
+	}
+	if leading.Version {
+		con.Println(console.SourceDefault, "gowork ", Version)
 		return true, nil
 	}
 	if err := rejectSelectors("前", leading); err != nil {
@@ -566,8 +580,7 @@ func Main(args []string) {
 	if handled, err := runSubcommand(args, con); handled {
 		if err != nil {
 			code := 2
-			var ec exitCodeError
-			if errors.As(err, &ec) { // 子命令要求指定退出码
+			if ec, ok := errors.AsType[exitCodeError](err); ok { // 子命令要求指定退出码
 				code = ec.code
 			}
 			con.Fail(err, code)
@@ -598,6 +611,10 @@ func Main(args []string) {
 	}
 	if o.Help {
 		writeHelp(con.Writer(console.SourceHelp), !InvokeByShell(args[1:]))
+		return
+	}
+	if o.Version {
+		con.Println(console.SourceDefault, "gowork ", Version)
 		return
 	}
 	if cfgErr != nil {
