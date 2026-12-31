@@ -41,6 +41,7 @@ const (
 // 配置文件没写的字段采用默认值，否则用填写的值
 type Config struct {
 	Workspace        string
+	OnDuplicate      string
 	Indent           int
 	NoColor          bool
 	RecentLimit      int
@@ -61,6 +62,7 @@ type Config struct {
 // DefaultConfig 返回默认配置。
 func DefaultConfig() Config {
 	return Config{
+		OnDuplicate:      "current",
 		Indent:           DefaultIndent,
 		RecentLimit:      DefaultRecentLimit,
 		RecentNameWidth:  DefaultRecentNameWidth,
@@ -85,11 +87,16 @@ type fileConfig struct {
 	NoColor     *bool         `toml:"no_color"`
 	ClearScreen *bool         `toml:"clear_screen"`
 	Quotes      []string      `toml:"quotes"`
+	Match       *matchTable   `toml:"match"`
 	Disk        *diskTable    `toml:"disk"`
 	Git         *gitTable     `toml:"git"`
 	Holiday     *holidayTable `toml:"holiday"`
 	Recent      *recentTable  `toml:"recent"`
 	Rainbow     *rainbowTable `toml:"rainbow"`
+}
+
+type matchTable struct {
+	OnDuplicate *string `toml:"on_duplicate"`
 }
 
 type diskTable struct {
@@ -126,6 +133,9 @@ func (f fileConfig) apply(c *Config) {
 	set(&c.ClearScreen, f.ClearScreen)
 	if f.Quotes != nil {
 		c.Quotes = f.Quotes
+	}
+	if f.Match != nil {
+		set(&c.OnDuplicate, f.Match.OnDuplicate)
 	}
 	if f.Disk != nil {
 		set(&c.ShowDisk, f.Disk.Show)
@@ -237,6 +247,11 @@ func (c Config) Validate() error {
 	if c.RainbowPhaseStep < 0 {
 		return fmt.Errorf("rainbow.phase_step=%v 不能为负数", c.RainbowPhaseStep)
 	}
+	switch c.OnDuplicate {
+	case "current", "main", "error":
+	default:
+		return fmt.Errorf("match.on_duplicate=%q 必须是 current、main 或 error", c.OnDuplicate)
+	}
 	for i, q := range c.Quotes {
 		if strings.TrimSpace(q) == "" {
 			return fmt.Errorf("quotes[%d]=%q 不能为空", i, q)
@@ -245,17 +260,24 @@ func (c Config) Validate() error {
 	return nil
 }
 
-// ResolveWorkspace 按优先级解析工作区：命令行 > 环境变量 > 配置文件。
-// 三者都没有就报错要求显式配置。
+// MainWorkspace 返回实际的主工作区；仅登记其他来源时可以为空。
+func (c Config) MainWorkspace() string {
+	if env := os.Getenv(workspaceEnv); env != "" {
+		return filepath.Clean(env)
+	}
+	if c.Workspace != "" {
+		return filepath.Clean(c.Workspace)
+	}
+	return ""
+}
+
+// ResolveWorkspace 用于必须指定根目录的操作，临时路径优先于主工作区。
 func (c Config) ResolveWorkspace(flagValue string) (string, error) {
-	if flagValue != "" { // 命令行参数指定
+	if flagValue != "" {
 		return filepath.Clean(flagValue), nil
 	}
-	if env := os.Getenv(workspaceEnv); env != "" { // 环境变量指定
-		return filepath.Clean(env), nil
-	}
-	if c.Workspace != "" { // 配置文件指定
-		return filepath.Clean(c.Workspace), nil
+	if root := c.MainWorkspace(); root != "" {
+		return root, nil
 	}
 
 	path, err := configPath()

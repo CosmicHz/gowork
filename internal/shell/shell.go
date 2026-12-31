@@ -78,17 +78,27 @@ const initZsh = "# 由 gowork init zsh 生成；包含 work 函数与补全。\n
 _gowork() {
     emulate -L zsh
 
-    local -a projects
-    local name
-    for name in "${(@f)$(command "${GOWORK_BIN:-gowork}" complete projects 2>/dev/null)}"; do
-        [[ -n $name ]] && projects+=("$name")
+    local -a filter candidates labels
+    local i name context state state_descr line
+    local -A opt_args
+    # 只把范围传给补全命令，不把项目名、仓库地址等参数转发给它。
+    for (( i = 2; i < CURRENT; i++ )); do
+        case $words[i] in
+            --) return 1 ;;
+            -s|--scope|-w|--workspace)
+                if (( i + 1 < CURRENT )); then
+                    filter+=("$words[i]" "$words[i+1]")
+                fi
+                (( i++ )) ;;
+            --scope=*|--workspace=*|-s?*|-w?*) filter+=("$words[i]") ;;
+            -p|--project|-i|--indent|-c|--cwd-file|--recent) (( i++ )) ;;
+        esac
     done
 
-    # 裸 -N（-1…-9）是索引写法，_arguments 会把它当未知选项；这里直接给出候选。
+    # 裸索引不能交给 _arguments；别名不应占用额外的编号。
     if [[ $words[CURRENT] == -[0-9]* ]]; then
-        local i
-        for (( i = 1; i <= $#projects && i <= 9; i++ )); do
-            compadd -U -- "-$i"
+        for i in "${(@f)$(command "${GOWORK_BIN:-gowork}" complete indexes "${filter[@]}" 2>/dev/null)}"; do
+            [[ $i == [1-9] ]] && compadd -U -- "-$i"
         done
         return
     fi
@@ -97,7 +107,8 @@ _gowork() {
         '(-p --project)'{-p,--project}'[跳转到指定项目]:项目:->projects' \
         '--recent[按最近修改排序的第 N 个]:N:->recent' \
         '(-i --indent)'{-i,--indent}'[左侧缩进空格数，最小 3]:N:->indent' \
-        '(-w --workspace)'{-w,--workspace}'[本次使用的工作区]:目录:_files -/' \
+        '(-s --scope -w --workspace)'{-w,--workspace}'[本次只使用指定目录]:目录:_files -/' \
+        '(-s --scope -w --workspace)'{-s,--scope}'[限定工作区或独立项目]:来源:->scopes' \
         '(-n --no-color)'{-n,--no-color}'[禁用 ANSI 颜色]' \
         '(-h --help)'{-h,--help}'[输出帮助]' \
         '(-c --cwd-file)'{-c,--cwd-file}'[成功后把目标目录写入文件]:文件:_files' \
@@ -105,12 +116,27 @@ _gowork() {
 
     case $state in
     projects)
-        (( $#projects )) && compadd -a projects
+        for name in "${(@f)$(command "${GOWORK_BIN:-gowork}" complete projects "${filter[@]}" 2>/dev/null)}"; do
+            [[ -n $name ]] && candidates+=("$name")
+        done
+        (( $#candidates )) && compadd -a candidates
+        ;;
+    scopes)
+        # 展示中文名称，插入的仍是可直接使用的范围参数。
+        for name in "${(@f)$(command "${GOWORK_BIN:-gowork}" complete scopes 2>/dev/null)}"; do
+            [[ -n $name ]] || continue
+            candidates+=("$name")
+            case $name in
+                main) labels+=("主工作区") ;;
+                standalone) labels+=("独立项目") ;;
+                *) labels+=("$name") ;;
+            esac
+        done
+        (( $#candidates )) && compadd -d labels -a candidates
         ;;
     recent)
-        local i
-        for (( i = 1; i <= $#projects && i <= 10; i++ )); do
-            compadd -- "$i"
+        for i in "${(@f)$(command "${GOWORK_BIN:-gowork}" complete indexes "${filter[@]}" 2>/dev/null)}"; do
+            [[ -n $i ]] && compadd -- "$i"
         done
         ;;
     indent)
@@ -193,6 +219,13 @@ function global:work {
         for ($i = 0; $i -lt $items.Count; $i++) {
             $arg = [string]$items[$i]
 
+            # A quoted '--' reaches the function as a string. Do not translate
+            # project names passed after it, even if they look like options.
+            if ($arg -ceq '--') {
+                for (; $i -lt $items.Count; $i++) { $out += [string]$items[$i] }
+                break
+            }
+
             if ($arg.StartsWith('-')) {
                 $dashCount = 1
                 if ($arg.StartsWith('--')) { $dashCount = 2 }
@@ -262,9 +295,11 @@ function global:work {
         $global:LASTEXITCODE = $proc.ExitCode
 
         if ($proc.ExitCode -eq 0) {
-            $target = Microsoft.PowerShell.Management\Get-Content -LiteralPath $cwdFile -Raw -ErrorAction SilentlyContinue
+            # The Go binary writes UTF-8 without a BOM. Windows PowerShell 5.1
+            # otherwise reads it using the system ANSI code page.
+            $target = Microsoft.PowerShell.Management\Get-Content -LiteralPath $cwdFile -Encoding UTF8 -Raw -ErrorAction SilentlyContinue
             if ($target) {
-                Microsoft.PowerShell.Management\Set-Location -LiteralPath $target.Trim()
+                Microsoft.PowerShell.Management\Set-Location -LiteralPath $target
             }
         }
     }

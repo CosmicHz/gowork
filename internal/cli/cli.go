@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,6 +28,7 @@ type Options struct {
 	Recent    int
 	CwdFile   string
 	Workspace string
+	Scope     string
 	Help      bool
 	Config    config.Config
 	// Args 是原始参数，用于识别“选项名与目录同名”的提示。
@@ -33,7 +36,7 @@ type Options struct {
 	// UsedFlags 是 pflag 实际解析到的选项（规范名）
 	UsedFlags map[string]bool
 	// ProjectAfterTerminator 表示项目名来自 `--` 之后；
-	// 此时按普通名字匹配，不把 -N 解释成索引。
+	// 此时不把 -N 解释成索引。
 	ProjectAfterTerminator bool
 	// flags 是本次解析用的 FlagSet；同名提示据此读取真实的短选项与取值规则。
 	flags *pflag.FlagSet
@@ -52,7 +55,8 @@ func registerFlags(fs *pflag.FlagSet, o *Options, cfg config.Config) {
 	fs.IntVar(&o.Recent, "recent", 0, "按最近修改排序的第 N 个项目（1 起，等价于 -1…-9）")
 	fs.IntVarP(&o.Config.Indent, "indent", "i", cfg.Indent, "左侧缩进空格数")
 	fs.StringVarP(&o.CwdFile, "cwd-file", "c", "", "成功后把目标目录写入该文件，供 shell 函数读取")
-	fs.StringVarP(&o.Workspace, "workspace", "w", "", "工作区根目录；留空则依次读环境变量 GOWORK_WORKSPACE 与配置文件")
+	fs.StringVarP(&o.Workspace, "workspace", "w", "", "本次只使用指定目录作为工作区，不加载登记")
+	fs.StringVarP(&o.Scope, "scope", "s", "", "只查指定范围：主工作区、附加工作区或独立项目")
 	fs.BoolVarP(&o.Config.NoColor, "no-color", "n", cfg.NoColor, "禁用 ANSI 颜色")
 	fs.BoolVarP(&o.Help, "help", "h", false, "显示帮助并退出")
 
@@ -153,8 +157,9 @@ func optionCollisionWarnings(fs *pflag.FlagSet, args []string, used map[string]b
 				}
 				warnings = append(warnings, project.Warning{
 					Message: fmt.Sprintf("%q 同时是工作区里的目录名与命令行选项；当前按选项解析", spelling),
-					Details: []string{fmt.Sprintf("要进入该目录请写 work ./%s", p.Name)},
+					Details: []string{"要进入该目录请写 " + p.LiteralName()},
 				})
+				break // 多个来源同名时提示相同，只报一次
 			}
 		}
 		if optionConsumesNext(fs, arg) && i+1 < len(args) {
@@ -318,6 +323,10 @@ func parseWith(fs *pflag.FlagSet, args []string, cfg config.Config) (Options, er
 		return o, nil
 	}
 
+	if err := validateScope(fs); err != nil {
+		return o, err
+	}
+
 	// 直接运行时，参数被视为子命令。
 	rest := fs.Args()
 	if len(rest) > 0 && !InvokeByShell(args) {
@@ -392,8 +401,10 @@ var subcommandHandlers = map[string]func([]string, *console.Console) error{
 	"complete": func(args []string, con *console.Console) error {
 		return completeSubcommand(args, con.Writer(console.SourceRaw))
 	},
-	"prepare": prepareSubcommand,
-	"config":  configSubcommand,
+	"prepare":   prepareSubcommand,
+	"config":    configSubcommand,
+	"workspace": workspaceSubcommand,
+	"project":   projectSubcommand,
 }
 
 // runSubcommand 处理用户参数里的旁路子命令。经 shell 函数调用时忽略所有子命令。
@@ -414,13 +425,14 @@ func runSubcommand(args []string, con *console.Console) (bool, error) {
 	if i < 0 {
 		return false, nil
 	}
-	handler, ok := subcommandHandlers[rest[i]]
+	name := rest[i]
+	handler, ok := subcommandHandlers[name]
 	if !ok {
 		// 留给 parseWith 报未知子命令，仍可先处理 -h。
 		return false, nil
 	}
 	trailing := rest[i+1:]
-	// 子命令前后都可能写了选项，交给 parseOptions 校验；config 的参数有例外。
+	// 管理命令和补全由各自的处理函数解析参数。
 	leading, err := parseOptions(rest[:i])
 	if err != nil {
 		return true, err
@@ -432,9 +444,14 @@ func runSubcommand(args []string, con *console.Console) (bool, error) {
 	if err := rejectSelectors("前", leading); err != nil {
 		return true, err
 	}
-	// config 的取值可能是 -1 这类长得像索引的写法，不能当选项解析；
-	// 其余子命令仍检查子命令之后的选项，拦住 `init sh --recent 2`。
-	if rest[i] != "config" {
+	if name == "complete" {
+		// 子命令前后的范围选项一起交给补全处理，检查 -s 与 -w 是否冲突。
+		return true, handler(slices.Concat(rest[:i], trailing), con)
+	}
+	if leading.UsedFlags["scope"] {
+		return true, fmt.Errorf("子命令 %s 不支持 --scope", name)
+	}
+	if name == "init" || name == "prepare" {
 		opts, err := parseOptions(trailing)
 		if err != nil {
 			return true, err
@@ -442,7 +459,12 @@ func runSubcommand(args []string, con *console.Console) (bool, error) {
 		if err := rejectSelectors("后", opts); err != nil {
 			return true, err
 		}
+		if opts.UsedFlags["scope"] {
+			return true, fmt.Errorf("子命令 %s 不支持 --scope", name)
+		}
 	}
+
+	// config、workspace、project 自行解析参数，不把负数、--as 或 --all 当成跳转选项。
 	return true, handler(trailing, con)
 }
 
@@ -507,9 +529,20 @@ func parseOptions(args []string) (Options, error) {
 	if err := fs.Parse(args); err != nil {
 		return o, err
 	}
+	o.flags = fs
 	o.UsedFlags = make(map[string]bool)
 	fs.Visit(func(f *pflag.Flag) { o.UsedFlags[f.Name] = true })
-	return o, nil
+	return o, validateScope(fs)
+}
+
+func validateScope(fs *pflag.FlagSet) error {
+	if fs.Changed("scope") && fs.Changed("workspace") {
+		return errors.New("--scope 和 --workspace 不能同时使用")
+	}
+	if fs.Changed("scope") && fs.Lookup("scope").Value.String() == "" {
+		return errors.New("--scope 需要指定来源名称")
+	}
+	return nil
 }
 
 // rejectSelectors 拒绝子命令前后的项目选择器；位置参数不参与判断。
@@ -527,7 +560,7 @@ func Main(args []string) {
 	// 所有控制台输出都走这个闸门；构造时同时开启 Windows 的 ANSI 解析与 UTF-8 代码页。
 	con := console.New()
 
-	// init / complete / config 都是只读旁路，不解析项目参数。
+	// 直接调用的子命令走独立入口，不解析跳转参数。
 	// shell 函数会注入内部参数与 shell 标记，所以 `work init` / `work complete`
 	// 里的名字仍是项目名，不会走到这里。
 	if handled, err := runSubcommand(args, con); handled {
@@ -575,17 +608,43 @@ func Main(args []string) {
 	}
 }
 
+// projectSources 是跳转与补全共用的入口。-w 是临时单目录模式，不依赖登记文件。
+func projectSources(cfg config.Config, workspace string) (project.Sources, error) {
+	if workspace != "" {
+		return project.Sources{Main: workspace}, nil
+	}
+	r, err := config.LoadRegistry()
+	if err != nil {
+		return project.Sources{}, err
+	}
+	return project.Sources{Main: cfg.MainWorkspace(), Workspaces: r.Workspaces, Standalone: r.Projects}, nil
+}
+
 // Run 解析工作区、定位目标、渲染仪表盘，成功时把目标目录写入 --cwd-file。
 func Run(o Options, cfg config.Config, con *console.Console) error {
-	workspace, err := cfg.ResolveWorkspace(o.Workspace)
+	sources, err := projectSources(cfg, o.Workspace)
 	if err != nil {
 		return err
 	}
-	o.Config.Workspace = workspace
+	hasRegistry := len(sources.Workspaces)+len(sources.Standalone) > 0
+	relative := project.IsRelativePath(o.Project)
+	isClone := !relative && !o.ProjectAfterTerminator && clone.IsURL(o.Project)
+	if !relative && o.Scope == "" && sources.Main == "" && (!hasRegistry || o.Project == "" || isClone) {
+		_, err := cfg.ResolveWorkspace("")
+		return err
+	}
+	if isClone && o.Scope == "standalone" {
+		return errors.New("独立项目不能作为克隆目标，请用 -s 指定工作区")
+	}
+	catalog, err := project.Scan(sources, o.Scope)
+	if err != nil {
+		return err
+	}
 
 	opts := render.DefaultOptions()
 	opts.Indent = o.Config.Indent
-	opts.Workspace = workspace
+	opts.Scope = o.Scope
+	opts.ShowSources = hasRegistry || o.Scope != ""
 	opts.RecentLimit = o.Config.RecentLimit
 	opts.RecentNameWidth = o.Config.RecentNameWidth
 	opts.DiskWarnGB = o.Config.DiskWarnGB
@@ -596,35 +655,42 @@ func Run(o Options, cfg config.Config, con *console.Console) error {
 	opts.ClearScreen = o.Config.ClearScreen
 	opts.Quotes = o.Config.Quotes
 	r := render.New(opts, con)
-	projects := project.List(workspace)
-
-	var (
-		target   string
-		warnings []project.Warning
-	)
-
-	if clone.IsURL(o.Project) {
-		if target, err = clone.Project(workspace, o.Project, r, con); err != nil {
+	var target project.Project
+	var warnings []project.Warning
+	if isClone {
+		// 只在实际目标区查重和克隆，不能因为其他区有同名项目就改投其他目录。
+		if catalog.Root == "" {
+			return fmt.Errorf("主工作区不可用，无法克隆：%s", sources.Main)
+		}
+		path, err := clone.Project(catalog.Root, o.Project, r, con)
+		if err != nil {
 			return err
 		}
-		// 刚克隆下来的目录也要出现在仪表盘里
-		projects = project.List(workspace)
-	} else {
-		var resolve func(string, string, []project.Project) (string, []project.Warning, error)
-		resolve = project.Resolve
-		if o.ProjectAfterTerminator {
-			resolve = project.ResolveWithoutIndex
+		target = project.Project{Name: filepath.Base(path), Path: path, Scope: o.Scope}
+		if target.Scope == "" {
+			target.Scope = "main"
 		}
-		if target, warnings, err = resolve(workspace, o.Project, projects); err != nil {
+		catalog, err = project.Scan(sources, o.Scope)
+		if err != nil {
+			return err
+		}
+	} else {
+		cwd, _ := os.Getwd() // 取不到当前目录时，current 不自动选择同名项目。
+		target, warnings, err = catalog.Resolve(o.Project, cwd, o.Config.OnDuplicate, !o.ProjectAfterTerminator)
+		if err != nil {
+			if len(catalog.Warnings) > 0 {
+				return fmt.Errorf("%w\n%s", err, catalog.Warnings[0].Message)
+			}
 			return err
 		}
 	}
 
-	warnings = append(warnings, optionCollisionWarnings(o.flags, o.Args, o.UsedFlags, projects)...)
-	r.Render(target, projects, warnings)
+	warnings = append(warnings, catalog.Warnings...)
+	warnings = append(warnings, optionCollisionWarnings(o.flags, o.Args, o.UsedFlags, catalog.Candidates)...)
+	r.Render(target, catalog.Projects, warnings)
 
 	if o.CwdFile != "" {
-		if err := os.WriteFile(o.CwdFile, []byte(target), 0o644); err != nil {
+		if err := os.WriteFile(o.CwdFile, []byte(target.Path), 0o644); err != nil {
 			return fmt.Errorf("无法把目标目录写入 %s：%w", o.CwdFile, err)
 		}
 	}

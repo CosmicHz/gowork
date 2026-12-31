@@ -54,6 +54,8 @@ func checkPowerShellNativeArgs(t *testing.T, shellExe string) {
 		{"原生 cwd-file", []string{`--cwd-file=C:\tmp`}, []string{`--cwd-file=C:\tmp`}},
 		{"短项目", []string{"-p", "foo"}, []string{"-p", "foo"}},
 		{"短缩进", []string{"-i", "5"}, []string{"-i", "5"}},
+		{"短范围", []string{"-s", "oss", "-1"}, []string{"-s", "oss", "-1"}},
+		{"原生范围", []string{"--scope", "开发 区", "editor"}, []string{"--scope", "开发 区", "editor"}},
 		{"短工作区", []string{"-w", `C:\code`}, []string{"-w", `C:\code`}},
 		{"短 cwd-file", []string{"-c", `C:\tmp`}, []string{"-c", `C:\tmp`}},
 		{"短禁用颜色", []string{"-n"}, []string{"-n"}},
@@ -73,6 +75,7 @@ func checkPowerShellNativeArgs(t *testing.T, shellExe string) {
 		{"Windows 工作区缩写", []string{"-Work", `C:\code`}, []string{"--workspace", `C:\code`}},
 		{"带空格项目", []string{"-Project", "my app"}, []string{"--project", "my app"}},
 		{"带空格工作区", []string{`-Workspace=C:\my code`}, []string{`--workspace=C:\my code`}},
+		{"引号中的终止符", []string{"-s", "main", "--", "-Project"}, []string{"-s", "main", "--", "-Project"}},
 		{"根目录", []string{"-Workspace", `C:\`, "-n"}, []string{"--workspace", `C:\`, "-n"}},
 		{"UNC 与多个尾部反斜杠", []string{`-w=\\server\share name\\`}, []string{`-w=\\server\share name\\`}},
 		{"空参数与内嵌引号", []string{"-p", "", `a\"b`, `x\\"y`, "last"}, []string{"-p", "", `a\"b`, `x\\"y`, "last"}},
@@ -98,6 +101,21 @@ func checkPowerShellNativeArgs(t *testing.T, shellExe string) {
 		}
 		runner.WriteString("\n")
 	}
+	// 模拟 Go 写出的无 BOM UTF-8 路径，确认 work 真正进入目标目录。
+	target := filepath.Join(dir, "独立 项目")
+	if err := os.Mkdir(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fmt.Fprintf(&runner, "$env:GOWORK_TEST_TARGET = %s\n", psQuote(target))
+	fmt.Fprintf(&runner, "$env:GOWORK_TEST_CAPTURE_ARGS = %s\n", psQuote(filepath.Join(dir, "jump")))
+	runner.WriteString(`Set-Location -LiteralPath $env:GOWORK_TEST_TARGET
+$expectedDir = $PWD.Path
+Set-Location -LiteralPath $PSScriptRoot
+work -s standalone editor
+if ($LASTEXITCODE -ne 0 -or $PWD.Path -ne $expectedDir) {
+    throw "work did not enter the target directory: rc=$LASTEXITCODE expected=$expectedDir actual=$PWD"
+}
+`)
 	path := filepath.Join(dir, "run.ps1")
 	if err := os.WriteFile(path, []byte("\ufeff"+runner.String()), 0o644); err != nil {
 		t.Fatal(err)
@@ -232,14 +250,14 @@ func TestZshCompletionSuggestsIndexes(t *testing.T) {
 	}
 
 	fake := filepath.Join(t.TempDir(), "gowork")
-	if err := os.WriteFile(fake, []byte("#!/bin/sh\nprintf 'alpha\\nbeta\\n'\n"), 0o755); err != nil {
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\n[ \"$*\" = 'complete indexes -s oss' ] && printf '1\\n2\\n'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
 	harness := "export GOWORK_BIN=" + shQuote(fake) + "\n" + script + `
 compadd() { print -r -- "CAND:$@" }
-words=(work -1)
-CURRENT=2
+words=(work -s oss -1)
+CURRENT=4
 _gowork
 `
 
@@ -257,6 +275,38 @@ _gowork
 	}
 	if strings.Contains(got, "-3") {
 		t.Errorf("只有两个项目，不该补 -3：\n%s", got)
+	}
+}
+
+func TestZshCompletionDisplaysScopeLabels(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 上没有可直接执行的 zsh 测试环境")
+	}
+	zsh, err := exec.LookPath("zsh")
+	if err != nil {
+		t.Skip("未安装 zsh")
+	}
+	fake := filepath.Join(t.TempDir(), "gowork")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\n[ \"$*\" = 'complete scopes' ] && printf '%s\\n' main '开发 区' standalone\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	harness := "export GOWORK_BIN=" + shQuote(fake) + "\n" + initZsh + `
+_arguments() { state=scopes }
+compadd() {
+    [[ $* == '-d labels -a candidates' ]] || return 1
+    for (( j = 1; j <= $#candidates; j++ )); do
+        print -r -- "${candidates[j]} => ${labels[j]}"
+    done
+}
+words=(work -s '')
+CURRENT=3
+_gowork
+`
+	cmd := exec.Command(zsh, "-df")
+	cmd.Stdin = strings.NewReader(harness)
+	out, err := cmd.CombinedOutput()
+	if want := "main => 主工作区\n开发 区 => 开发 区\nstandalone => 独立项目\n"; err != nil || string(out) != want {
+		t.Fatalf("范围补全的插入值和显示名 = %q, %v；想要 %q", out, err, want)
 	}
 }
 

@@ -12,11 +12,15 @@ func renderTemplate(c Config) []byte {
 	b.WriteString("# gowork 配置。建议用 gowork config 修改，不要手工编辑：\n")
 	b.WriteString("# 每次改写都会按固定结构重新生成，手写的注释与排版不会保留。\n\n")
 
-	fmt.Fprintf(&b, "# 工作区根目录；命令行与环境变量优先。\nworkspace = %s\n\n", formatValue(c.Workspace))
+	fmt.Fprintf(&b, "# 主工作区根目录；环境变量优先，临时指定目录时不使用此设置。\nworkspace = %s\n\n", formatValue(c.Workspace))
 	fmt.Fprintf(&b, "# 仪表盘左侧缩进，最小 %d。\nindent = %s\n\n", MinIndent, formatValue(c.Indent))
 	fmt.Fprintf(&b, "# 是否禁用 ANSI 颜色。\nno_color = %s\n\n", formatValue(c.NoColor))
 	fmt.Fprintf(&b, "# 是否清屏（仅真实终端）。\nclear_screen = %s\n\n", formatValue(c.ClearScreen))
 	fmt.Fprintf(&b, "# 底部格言的候选数组；留空使用内置格言。\nquotes = %s\n\n", formatValue(c.Quotes))
+
+	b.WriteString("[match]\n")
+	fmt.Fprintf(&b, "# 项目重名时，选择优先当前来源、优先主工作区或不自动选择。\n")
+	fmt.Fprintf(&b, "# 对应设置：on_duplicate = \"current\"、on_duplicate = \"main\"、on_duplicate = \"error\"。\non_duplicate = %s\n\n", formatValue(c.OnDuplicate))
 
 	b.WriteString("[disk]\n")
 	fmt.Fprintf(&b, "# 是否显示「可用空间」行。\nshow = %s\n", formatValue(c.ShowDisk))

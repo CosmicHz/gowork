@@ -3,6 +3,7 @@ package shell
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 
 	"gowork/internal/testnet"
@@ -16,6 +17,12 @@ func TestMain(m *testing.M) {
 		raw, err := json.Marshal(args)
 		if err != nil || os.WriteFile(path, raw, 0o600) != nil {
 			os.Exit(1)
+		}
+		if target := os.Getenv("GOWORK_TEST_TARGET"); target != "" {
+			cwdFile, ok := strings.CutPrefix(args[0], "--cwd-file=")
+			if !ok || os.WriteFile(cwdFile, []byte(target), 0o600) != nil {
+				os.Exit(1)
+			}
 		}
 		os.Exit(0)
 	}

@@ -337,8 +337,8 @@ func TestOptionCollisionWarnings(t *testing.T) {
 					t.Errorf("提示应包含 %q：%+v", spelling, warnings[i])
 				}
 				details := strings.Join(warnings[i].Details, "\n")
-				if !strings.Contains(details, "work ./"+spelling) {
-					t.Errorf("应给出 work ./%s 的消歧写法：\n%s", spelling, details)
+				if !strings.Contains(details, "'--' "+spelling) || strings.Contains(details, "work ") {
+					t.Errorf("应给出 '--' %s 的消歧写法（不带完整命令）：\n%s", spelling, details)
 				}
 			}
 		})

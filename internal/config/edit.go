@@ -43,6 +43,7 @@ var keySpecs = []keySpec{
 	{"no_color", kindBool},
 	{"clear_screen", kindBool},
 	{"quotes", kindStrings},
+	{"match.on_duplicate", kindString},
 	{"disk.show", kindBool},
 	{"disk.warn_gb", kindFloat},
 	{"git.show", kindBool},
@@ -248,6 +249,8 @@ func valueOf(c Config, key string) any {
 		return c.ClearScreen
 	case "quotes":
 		return c.Quotes
+	case "match.on_duplicate":
+		return c.OnDuplicate
 	case "disk.show":
 		return c.ShowDisk
 	case "disk.warn_gb":

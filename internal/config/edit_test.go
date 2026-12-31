@@ -24,7 +24,7 @@ func TestSetCreatesCommentedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(raw)
-	for _, want := range []string{"# gowork 配置", "# 工作区根目录", "indent = 5", "[rainbow]", "# 主色换成彩虹的概率"} {
+	for _, want := range []string{"# gowork 配置", "# 主工作区根目录", "indent = 5", "[rainbow]", "# 主色换成彩虹的概率"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("首次创建应写出带注释的模板，缺少 %q：\n%s", want, text)
 		}

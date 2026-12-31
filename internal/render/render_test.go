@@ -19,7 +19,6 @@ func testRenderer(out *bytes.Buffer) *Renderer {
 	return &Renderer{
 		con:             console.NewWith(out, io.Discard, false, false),
 		indent:          "   ",
-		workspace:       "/ws",
 		recentLimit:     4,
 		recentNameWidth: 35,
 		diskWarnGB:      10,
@@ -46,7 +45,7 @@ func TestRenderHonorsLayoutConfig(t *testing.T) {
 		{Name: "beta", Mod: time.Date(2026, 10, 31, 11, 0, 0, 0, time.Local)},
 		{Name: "gamma", Mod: time.Date(2026, 10, 31, 10, 0, 0, 0, time.Local)},
 	}
-	r.Render("/ws", projects, nil)
+	r.Render(project.Project{Path: "/ws"}, projects, nil)
 	got := out.String()
 
 	for _, hidden := range []string{"磁盘", "Git", "节日"} {
@@ -74,7 +73,8 @@ func TestRenderHonorsLayoutConfig(t *testing.T) {
 func TestNewAppliesConfigOptions(t *testing.T) {
 	o := Options{
 		Indent:          4,
-		Workspace:       "/ws",
+		Scope:           "oss",
+		ShowSources:     true,
 		RecentLimit:     2,
 		RecentNameWidth: 10,
 		DiskWarnGB:      5,
@@ -86,8 +86,8 @@ func TestNewAppliesConfigOptions(t *testing.T) {
 		Quotes:          []string{"甲"},
 	}
 	r := New(o, console.NewWith(io.Discard, io.Discard, false, false))
-	if r.indent != "    " || r.workspace != "/ws" {
-		t.Errorf("基础字段不对：indent=%q workspace=%q", r.indent, r.workspace)
+	if r.indent != "    " || r.scope != "oss" || !r.showSources {
+		t.Errorf("基础字段不对：indent=%q scope=%q", r.indent, r.scope)
 	}
 	if r.recentLimit != 2 || r.recentNameWidth != 10 || r.diskWarnGB != 5 {
 		t.Errorf("布局数值没有生效：%+v", r)
@@ -131,7 +131,7 @@ func TestRenderCanHideRecent(t *testing.T) {
 	r.showGit = false
 	r.showHoliday = false
 
-	r.Render("/ws", []project.Project{{Name: "alpha"}}, nil)
+	r.Render(project.Project{Path: "/ws"}, []project.Project{{Name: "alpha"}}, nil)
 	if got := out.String(); strings.Contains(got, "最近活跃") {
 		t.Errorf("show_recent=false 不该出现最近活跃：\n%s", got)
 	}
@@ -152,10 +152,10 @@ func TestRenderWarningsBelowDashboard(t *testing.T) {
 		},
 		{
 			Message: `"-n" 同时是工作区里的目录名与命令行选项；当前按选项解析`,
-			Details: []string{"要进入该目录请写 work ./-n"},
+			Details: []string{"要进入该目录请写 '--' -n"},
 		},
 	}
-	r.Render("/ws", nil, warnings)
+	r.Render(project.Project{Path: "/ws"}, nil, warnings)
 	got := out.String()
 
 	quoteAt := strings.Index(got, "固定格言")
@@ -188,14 +188,14 @@ func TestRenderUsesLiveConsoleWidth(t *testing.T) {
 	r.showRecent = false
 
 	r.con.Width = 40
-	r.Render("/ws", nil, nil)
+	r.Render(project.Project{Path: "/ws"}, nil, nil)
 	if got := out.String(); !strings.Contains(got, strings.Repeat("─", 34)) {
 		t.Errorf("宽度 40 时应画 34 列分隔线：\n%s", got)
 	}
 
 	out.Reset()
 	r.con.Width = 60
-	r.Render("/ws", nil, nil)
+	r.Render(project.Project{Path: "/ws"}, nil, nil)
 	if got := out.String(); !strings.Contains(got, strings.Repeat("─", 54)) {
 		t.Errorf("宽度热更新为 60 后应画 54 列分隔线：\n%s", got)
 	}
@@ -216,7 +216,7 @@ func TestRenderTagsOutputSources(t *testing.T) {
 	}
 
 	projects := []project.Project{{Name: "alpha", Mod: time.Now()}}
-	r.Render("/ws/alpha", projects, []project.Warning{{Message: "注意", Details: []string{"细节"}}})
+	r.Render(project.Project{Path: "/ws/alpha", Name: "alpha"}, projects, []project.Warning{{Message: "注意", Details: []string{"细节"}}})
 	r.CloneNotice("https://example.com/repo.git", "/ws/repo")
 
 	want := []console.Source{

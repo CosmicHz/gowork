@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"gowork/internal/console"
+	"gowork/internal/project"
 )
 
 func mkdirs(t *testing.T, root string, names ...string) {
@@ -37,7 +38,7 @@ func TestWriteProjectNames(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	writeProjectNames(ws, &out)
+	writeProjectNames(project.List(ws), &out)
 	if got, want := out.String(), "beta\nalpha\n"; got != want {
 		t.Errorf("writeProjectNames = %q, 想要 %q", got, want)
 	}
@@ -45,7 +46,7 @@ func TestWriteProjectNames(t *testing.T) {
 
 func TestWriteProjectNamesMissingWorkspace(t *testing.T) {
 	var out bytes.Buffer
-	writeProjectNames(filepath.Join(t.TempDir(), "missing"), &out)
+	writeProjectNames(project.List(filepath.Join(t.TempDir(), "missing")), &out)
 	if out.Len() != 0 {
 		t.Errorf("工作区不存在时不该有输出：%q", out.String())
 	}
@@ -80,6 +81,7 @@ func TestCompleteSubcommandRejectsBadArgs(t *testing.T) {
 }
 
 func TestCompleteSubcommandProjects(t *testing.T) {
+	isolateConfigDir(t)
 	ws := t.TempDir()
 	mkdirs(t, ws, "my-app")
 	t.Setenv("GOWORK_WORKSPACE", ws)
@@ -94,6 +96,46 @@ func TestCompleteSubcommandProjects(t *testing.T) {
 	}
 	if got, want := out.String(), "my-app\n"; got != want {
 		t.Errorf("输出 = %q, 想要 %q", got, want)
+	}
+}
+
+func TestRunSubcommandPreservesCompleteScope(t *testing.T) {
+	isolateConfigDir(t)
+	main, oss := t.TempDir(), t.TempDir()
+	mkdirs(t, main, "main-only")
+	mkdirs(t, oss, "scoped")
+	t.Setenv("GOWORK_WORKSPACE", main)
+	runManagement(t, "workspace", "add", oss, "--as", "oss")
+
+	for _, args := range [][]string{
+		{"-s", "oss", "complete", "projects"},
+		{"complete", "projects", "-s", "oss"},
+		{"-w", oss, "complete", "projects"},
+		{"complete", "projects", "-w", oss},
+	} {
+		if got, want := runManagement(t, args...), "scoped\n"; got != want {
+			t.Errorf("gowork %v 输出 = %q，想要 %q", args, got, want)
+		}
+	}
+
+	con := console.NewWith(io.Discard, io.Discard, false, false)
+	args := []string{"gowork", "-s", "oss", "complete", "projects", "-w", main}
+	if handled, err := runSubcommand(args, con); !handled || err == nil || !strings.Contains(err.Error(), "不能同时使用") {
+		t.Errorf("补全前后的范围选项应一起校验：handled=%v，err=%v", handled, err)
+	}
+}
+
+func TestRunSubcommandRejectsUnsupportedScope(t *testing.T) {
+	con := console.NewWith(io.Discard, io.Discard, false, false)
+	for _, args := range [][]string{
+		{"gowork", "-s", "oss", "init", "sh"},
+		{"gowork", "init", "sh", "-s", "oss"},
+		{"gowork", "-s", "oss", "prepare"},
+		{"gowork", "prepare", "-s", "oss"},
+	} {
+		if handled, err := runSubcommand(args, con); !handled || err == nil || !strings.Contains(err.Error(), "不支持 --scope") {
+			t.Errorf("%v 应明确拒绝 --scope：handled=%v，err=%v", args, handled, err)
+		}
 	}
 }
 

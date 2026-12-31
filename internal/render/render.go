@@ -49,7 +49,8 @@ var quotes = []string{
 // Options 是渲染所需的配置。颜色与终端能力由 console.Console 决定。
 type Options struct {
 	Indent          int
-	Workspace       string
+	Scope           string // 非空时，最近活跃的编号只在该范围内有效
+	ShowSources     bool
 	RecentLimit     int
 	RecentNameWidth int
 	DiskWarnGB      float64
@@ -81,7 +82,8 @@ func DefaultOptions() Options {
 type Renderer struct {
 	con             *console.Console
 	indent          string
-	workspace       string
+	scope           string
+	showSources     bool
 	recentLimit     int
 	recentNameWidth int
 	diskWarnGB      float64
@@ -111,7 +113,8 @@ func New(o Options, con *console.Console) *Renderer {
 	return &Renderer{
 		con:             con,
 		indent:          strings.Repeat(" ", o.Indent),
-		workspace:       o.Workspace,
+		scope:           o.Scope,
+		showSources:     o.ShowSources,
 		recentLimit:     o.RecentLimit,
 		recentNameWidth: o.RecentNameWidth,
 		diskWarnGB:      o.DiskWarnGB,
@@ -125,8 +128,9 @@ func New(o Options, con *console.Console) *Renderer {
 }
 
 // Render 输出一次完整的仪表盘。
-func (r *Renderer) Render(target string, projects []project.Project, warnings []project.Warning) {
+func (r *Renderer) Render(selected project.Project, projects []project.Project, warnings []project.Warning) {
 	now := time.Now()
+	target := selected.Path
 
 	// 每次输出前重新探测终端，窗口大小变化后无需重建 Console。
 	r.con.Refresh()
@@ -135,13 +139,16 @@ func (r *Renderer) Render(target string, projects []project.Project, warnings []
 	if r.clearScreenOn {
 		r.clearScreen()
 	}
-	r.setTitle("WORK | " + filepath.Base(target))
+	title := selected.Name
+	if title == "" {
+		title = filepath.Base(target)
+	}
+	r.setTitle("WORK | " + title)
 
-	// 进入具体项目时，把 “ on 项目名” 补在标题的倒数第二行末尾；
-	// 名字太长放不下就另起一行，免得折行把 logo 撑破。回工作区根目录时不加。
+	// 独立项目按登记名展示；根目录没有项目名，不加后缀。
 	name := ""
-	if target != r.workspace {
-		name = "on " + filepath.Base(target)
+	if selected.Name != "" {
+		name = "on " + selected.Name
 	}
 
 	r.println(console.SourceDefault)
@@ -172,6 +179,9 @@ func (r *Renderer) Render(target string, projects []project.Project, warnings []
 
 	r.row("时间", now.Format(time.DateOnly)+"  "+weekdayZH(now)+"  "+now.Format(time.TimeOnly))
 	r.row("位置", target)
+	if r.showSources && selected.Scope != "" {
+		r.row("来源", project.ScopeLabel(selected.Scope))
+	}
 	r.row("项目", fmt.Sprintf("%d 个项目", len(projects)))
 
 	if r.showDisk {
@@ -300,9 +310,17 @@ func (r *Renderer) printRecent(projects []project.Project) {
 	}
 
 	r.println(console.SourceDefault)
-	r.println(console.SourceRecent, r.indent+"  最近活跃")
+	heading := r.indent + "  最近活跃"
+	if r.scope != "" {
+		heading += "（仅 " + project.ScopeLabel(r.scope) + "）"
+	}
+	r.println(console.SourceRecent, heading)
 	for i, p := range recent {
-		name := truncateWidth(p.Name, r.recentNameWidth)
+		name := p.Name
+		if r.showSources && r.scope == "" {
+			name = "[" + project.ScopeLabel(p.Scope) + "] " + name
+		}
+		name = truncateWidth(name, r.recentNameWidth)
 		pad := r.recentNameWidth - displayWidth(name) + 1
 		r.println(console.SourceRaw,
 			r.indent+

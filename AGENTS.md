@@ -25,10 +25,11 @@
    `-Project` / `-IndentSize` / `-Workspace`，其余参数原样透传。
 2. `cmd/gowork/main.go`：只调用 `cli.Main(os.Args)`。
 3. `cli.Main`：`console.New()`（绑定 stdout/stderr 并开启 VT）→ `runSubcommand` 找
-   `init` / `complete` / `prepare` / `config` 并直接返回 → `config.Load()` →
+   `init` / `complete` / `prepare` / `config` / `workspace` / `project` 并直接返回 → `config.Load()` →
    `parseWith`（内部先 `checkIndexArgs`，再 `pflag.Parse`）。
-4. `cli.Run`：`cfg.ResolveWorkspace` → `render.New(opts, con)` → `project.List` →
-   若参数像仓库地址则 `clone.Project(..., con)` 并重扫项目，否则 `project.Resolve`。
+4. `cli.Run`：读取主工作区与 `registry.toml` 登记 → `project.Scan` 汇总主区、附加区和独立项目 →
+   `render.New(opts, con)`；若参数像仓库地址则按主区或 `--scope` 指定的工作区调用
+   `clone.Project(..., con)` 并重扫项目，否则 `Catalog.Resolve`。
 5. `render.Renderer.Render`：清屏、窗口标题、logo、仪表盘、格言，最后是提示。
 6. 成功才把目标目录写入 `--cwd-file`；退出码 0 时 shell 函数读取并切目录。
 7. 失败统一走 `console.Fail`：错误写 stderr，参数错误退出 2，业务错误退出 1；
@@ -46,11 +47,11 @@
 ```text
 cmd/gowork/            入口，只把 os.Args 交给 internal/cli
 internal/
-  cli/                 参数解析、索引短选项校验（checkIndexArgs）、编排（Main / Run）、init / complete / prepare / config 子命令
-  config/              工作区优先级、配置文件、缓存目录；平台相关的提示文案
+  cli/                 参数解析、索引短选项校验（checkIndexArgs）、编排（Main / Run）、init / complete / prepare / config / workspace / project 子命令
+  config/              主配置、registry.toml 登记、工作区解析、缓存目录；平台相关的提示文案
   console/             控制台唯一出口：stdout/stderr、ANSI 颜色与调色板、清屏、窗口标题、失败退出
   fileutil/            用户文件的原子替换写入（WriteFileAtomic；Windows 上目标被占用时短暂重试）
-  project/             List、Resolve、IndexPattern、prefixMatches、GitInfo
+  project/             List、Scan、Catalog.Resolve、IndexPattern、prefixMatches、GitInfo
   render/              仪表盘布局、row / rule / printRecent、宽度计算与截断
   holiday/             接口请求、事件整理与挑选、缓存、节日图标、节气查表、本地预测、"节日"行文案
   clone/               地址识别、仓库名推断与校验、git clone 直连控制台
@@ -128,18 +129,19 @@ transform 照常执行；它不替代任何已有语义来源，也应尽量少�
 
 ### 工作区与配置
 
-工作区解析优先级：`--workspace` > `GOWORK_WORKSPACE` > `config.toml` 的 `workspace`。
+工作区解析优先级：`--workspace`（临时单目录模式） > `GOWORK_WORKSPACE` > `config.toml` 的 `workspace`；不使用 `--workspace` 时还会加载 `registry.toml` 的附加工作区和独立项目。
 配置在 `os.UserConfigDir()/gowork`（Windows `%APPDATA%\gowork`、macOS
 `~/Library/Application Support/gowork`、Linux/WSL `~/.config/gowork`）；
 缓存（`holiday-cache.json`）在 `os.UserCacheDir()/gowork`（Windows `%LOCALAPPDATA%\gowork`、
 macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
-三者都没有时报错，不猜默认路径。`config set workspace` 在写入时将非空相对路径按设置时的
-当前目录固化为绝对路径；不改空值，也不影响临时 `-w` 或环境变量。
+没有主工作区时，命名项目仍可从登记来源进入；空项目名和默认克隆仍要求主工作区。
+`config set workspace` 在写入时将非空相对路径按设置时的当前目录固化为绝对路径；不改空值。
+`registry.toml` 同目录保存 `[workspaces]` 和 `[projects]` 的登记名到绝对路径映射，批量修改失败不部分写入，`config unset --all` 不碰它。
 
 `config.toml` 分两层：顶层 `workspace` / `indent` / `no_color` / `clear_screen` / `quotes`，
-其余按仪表盘的行分表——`[disk]`（`show` / `warn_gb`）、`[git].show`、`[holiday].show`、
-`[recent]`（`show` / `limit` / `name_width`）、`[rainbow]`（`chance` / `freq` / `spread` /
-`phase_step`）。文件结构由 `fileConfig` 描述，标量与表一律用指针：`nil` 表示没写、保持默认值，
+其余按仪表盘的行分表——`[match]`（`on_duplicate`）、`[disk]`（`show` / `warn_gb`）、
+`[git].show`、`[holiday].show`、`[recent]`（`show` / `limit` / `name_width`）、
+`[rainbow]`（`chance` / `freq` / `spread` / `phase_step`）。文件结构由 `fileConfig` 描述，标量与表一律用指针：`nil` 表示没写、保持默认值，
 显式 `0/false` 也能覆盖默认值；`fileConfig.apply` 把文件值摊平成运行期的 `Config`，
 所以命令行与渲染只看到扁平字段。`Config.Validate()` 拦越界值
 （缩进 ≥3、`recent.limit` ≥1、名称宽度 ≥5、磁盘阈值 ≥0、彩虹概率 0–1、
@@ -147,9 +149,11 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
 未知键静默忽略；TOML 语法错误与越界值会报错，不静默使用部分配置。
 `cli.parseWith` 以配置为默认，`--indent` / `--no-color` 覆盖。
 
-`gowork config` 是配置的写入口（`internal/config/edit.go` + `template.go` +
+`gowork config` 是普通配置的写入口（`internal/config/edit.go` + `template.go` +
 `internal/cli/config.go`）：`list`（默认）/ `get` / `set` / `unset` / `unset --all` /
-`path` / `help`。键名直接复用 TOML 写法（`indent`、`disk.warn_gb` 等），类型由 keySpecs
+`path` / `help`。登记使用 `gowork workspace` / `gowork project` 管理，两个命令都支持
+`add`、`list`、`path`、批量 `remove` 和 `remove --all`；`path` 只精确查询登记名，移除不删真实目录。
+键名直接复用 TOML 写法（`indent`、`disk.warn_gb` 等），类型由 keySpecs
 决定，`quotes` 只收 TOML 数组字面量。
 写入统一走 `map` 整份重写，不保留注释：`set` / `unset` 读原文件（`readMap` 不校验，
 所以能修正已有的非法值）→ 改 map → 编码 → 用**同一份字节**解码并按 `Config.Validate`
@@ -171,17 +175,19 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
 
 ### 项目扫描与匹配
 
-- `project.List` 读工作区一级目录：跳过 `.` 开头，文件跳过。真正的目录直接用
-  `DirEntry.IsDir` / `DirEntry.Info`（Windows 上不额外发起系统调用）；其余类型才 `os.Stat`，
-  所以符号链接、junction 指向目录时仍然算项目。
-- 按 `ModTime` 倒序；`-N` 取第 N 个（1 起），越界报 `有效范围: 1-N`。
-- `project.Resolve`：完整名 → 前缀（大小写不敏感）→ 唯一命中跳转；多个命中取**名字最短**，
-  并列时按字典序。返回 `project.Warning` 组（首行 Message + 缩进 Details）：前缀多命中、
-  `-N` 与目录同名或同前缀的歧义。0 命中报目录不存在。
-- `-N` 同名歧义：输入 `-N` 且工作区有名为 `-N` 或以 `-N` 开头的目录（如 `-1-app`）时，
-  提示索引优先、列出候选，并给出 `work ./-<完整名>` 的消歧写法；`./` 是字面精确匹配，
-  不做前缀匹配，所以 `work ./-114` 不会匹配 `-114514`。用 `./-N` 明确指定时不再提示。
-- 空项目名表示回工作区根目录。
+- `project.List` 保留单工作区兼容行为；`project.Scan` 扫描主工作区、附加工作区和独立项目。
+  工作区只读一级目录，跳过 `.` 开头的隐藏项，文件跳过，符号链接与 junction 指向目录时算项目；
+  独立项目只登记路径本身，不扫描子目录。
+- `Project` 携带 `Name`、真实 `Path`、`Scope` 和 `Mod`。`Catalog.Projects` 按实际目录去重后用于编号，
+  `Candidates` 保留可搜索别名。同一目录的多个别名只占一个 `-N`，不同目录的同名项目保留。
+- 默认全局按 `ModTime` 倒序；`-N` / `--recent N` 直接取去重后的候选，限定 `--scope` 时只扫描指定范围。
+- `Catalog.Resolve`：完整名 → 前缀（大小写不敏感）→ 唯一命中跳转；同区多前缀命中取名字最短，
+  跨来源同名按「优先当前来源 / 优先主工作区 / 不自动选择」处理（`match.on_duplicate` 的配置值分别为
+  `"current"`、`"main"`、`"error"`）。无法消歧时返回来源、路径和限定写法（如 `-s company api`），不拼完整 `work` 命令。
+- `-N` 同名歧义：索引优先，逐项提示来源、路径和按项目名进入的写法；单来源（包括 `-w` 临时工作区）不带 `-s`，多来源或显式范围才带 `-s`。`./`、`../` 等显式相对路径只按调用目录解析，不回退到项目名；`--` 后不按索引或仓库地址解释。
+- 空项目名默认回主工作区根目录；限定工作区时回该工作区根目录，独立项目没有共同的根目录。
+  主工作区不可用时，命名的附加或独立项目仍可进入。
+- `ScopeLabel` 只用于展示，将两个内置范围显示为「主工作区」和「独立项目」。命令示例和补全插入值保持原参数（如 `work -s main`、`work -s standalone editor`）。
 - `project.GitInfo`：`.git` 存在（文件或目录都算，兼容 worktree）且 PATH 有 git，才显示分支与
   未提交条目数。`LookPath` 只做一次，之后用绝对路径调用；分支与变更由同一条
   `git status --porcelain=v2 --branch` 给出（`# branch.head` 是分支名，分离头指针时显示
@@ -197,12 +203,12 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
   重复数字静默当成第 1 / 2 个，`-10` 则会报难懂的 `unknown shorthand`。
   提示按“可能是笔误”给出正确写法；选项的值（`-p -12`、`-ni -12`）不参与判断。
 - `--recent N` 与 `-N`（1–9）等价；`Project` 仍用 `-N` 字符串表示索引，交给
-  `project.Resolve` 处理，因此同名/同前缀提示不受影响。
-  `--project`、`--recent`、`-N` 互斥；`work` 的位置项目名也与这些选择器互斥。
+  `Catalog.Resolve` 处理，因此同名/同前缀提示不受影响。
+  `--project`、`--recent`、`-N` 互斥；`--scope` 与 `--workspace` 互斥；`work` 的位置项目名也与这些选择器互斥。
   直接运行 `gowork` 时，未被分发的位置参数由 `parseWith` 报为未知子命令（退出 2）；`-h` 优先。
 - pflag 默认 interspersed：`work my-app -n` 与 `work -n my-app` 等价，不需要额外的
   重排；未知选项会在原位置报错，而不是被吞掉。
-- 短选项：`-p` / `-i` / `-w` / `-c` / `-n` / `-h` 与 `-1`…`-9`。布尔项可组合
+- 短选项：`-p` / `-i` / `-w` / `-s` / `-c` / `-n` / `-h` 与 `-1`…`-9`。布尔项可组合
   （`-ni 5`、`-n1`），带值项吃掉组合剩余字符或下一个参数。单横线只表示短选项：
   `-no-color`、`-project` 这类单横线长选项
   不再支持；长选项必须写双横线。
@@ -216,15 +222,16 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
   直接运行 `gowork` 时，`--` 之后的位置参数仍报未知子命令，不会进入项目。
   项目名是否来自 `--` 用 `fs.ArgsLenAtDash() == 0` 判断（值为 0 说明终止符后面
   紧跟着项目名；`--workspace --` 里的 `--` 是值，pflag 不会记 dash）。
-  `Run` 改用 `project.ResolveWithoutIndex`：仍做完整名/前缀匹配，但不把 `-N` 当索引，
-  所以 `work -- -1` 是进入名为 `-1` 的项目。PowerShell 会在进入函数前丢掉 `--`，
-  该写法只在 POSIX shell 中可用；pwsh 用 `work ./-1`，直接运行用 `gowork --project=./-1`。
+  `Catalog.Resolve` 的 `allowIndex` 为 false 时仍做完整名/前缀匹配，但不把 `-N` 当索引，
+  所以 `work -- -1` 按项目名查找。PowerShell 会丢掉未加引号的 `--`，请写 `work '--' -1`。`work ./-1` 只查当前目录。
 - `cli.optionCollisionWarnings` 汇总选项名与工作区目录同名的歧义
   （如 `-n`、`-p`、`--no-color`）。只对 `fs.Visit` 实际解析到的选项
   提示；项目名之后的选项也会算，`--` 之后的不算。`optionToken` /
   `optionConsumesNext` 直接读 pflag 的 `Lookup` / `ShorthandLookup` 与 `NoOptDefVal`。
   `cwd-file` / shell 标记（shell 自动注入）与 `help` 不提示。
-  提示按用户实际拼写的选项名比较目录名，消歧写法是 `work ./<选项名>`。
+  提示按用户实际拼写的选项名比较目录名，只给参数写法（如 `'--' -n`），
+  不生成完整 `work` 命令；多个来源同名时只提示一次。这样用户原有的 `-w` / `-s` 会保留，
+  不会在 `-w` 下生成与 `-w` 互斥的 `-s main`。
   `complete` 是只给补全用的内部旁路，不参与同名提示。
 
 ### 仓库地址与克隆
@@ -379,7 +386,9 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
   找不到二进制返回 127，临时文件失败返回 1。
 - fish：存在性用 `command -sq`，外部命令同样 `command` 前缀。
 - zsh：在 `shWorkFunc` 后追加 `_gowork` 补全与 `compdef _gowork work`。候选项目名来自
-  `gowork complete projects`（每行一个，按 `project.List` 的最近修改倒序）。
+  `gowork complete projects`（默认扫描全部来源，按去重后的修改时间倒序）；来源来自
+  `gowork complete scopes`，编号来自 `gowork complete indexes`。范围候选的显示名与插入值分开，
+  内置范围显示中文，插入原参数。
   补全用 `_arguments` 描述选项；裸 `-N` 在调用 `_arguments` 前单独拦下，否则会被当成
   未知选项，候选只给 `-1`…`-9`（与真实短选项一致）。`compdef` 由 `compinit` 定义，模板用 `(( $+functions[compdef] ))` 守卫，
   没加载 compinit 时静默跳过；不自动替用户跑 compinit。
@@ -397,7 +406,7 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
   绕开 PowerShell 输出管线，ANSI 颜色不会被 `$PSStyle.OutputRendering` 抹掉；
   `-Wait` 不能省：Windows PowerShell 5.1 下只用 `-PassThru` 时 `ExitCode` 恒为 `$null`，
   退出码会丢（不要改成 `WaitForExit()`）；
-  参数逐个按 Windows argv 规则编码：引号前与结尾的反斜杠成对扩展；从 `--cwd-file` 读取目标并 `Set-Location`；
+  参数逐个按 Windows argv 规则编码：引号前与结尾的反斜杠成对扩展；用 `Get-Content -Encoding UTF8 -Raw` 读取 `--cwd-file` 并 `Set-Location`，避免 Windows PowerShell 5.1 将无 BOM 的中文路径按系统代码页解码；
   找不到二进制时 `Write-Error` 并把 `$LASTEXITCODE` 设为 127。
   模板（含注释与提示语）必须保持纯 ASCII，原因见坑 1。
 - 二进制查找：`GOWORK_BIN` 优先，否则 PATH 上的 `gowork`。
@@ -614,10 +623,9 @@ go test ./...
 7. **`-N` 不能靠 pflag 的 `-N` 解析**。`-1`…`-9` 必须注册成真正的短选项并设
    `NoOptDefVal`；`-10` 及以上和 `-12` 这种两位数是陷阱（会被拆成两个短选项），
    由 `cli.checkIndexArgs` 在解析前拦下，提示改用 `--recent N`。
-   解析阶段的 `project.Resolve` 仍按索引优先，因此工作区里真有同名目录时只提示、
-   不改变行为；`./-1` 是精确写法，POSIX shell 中也可以用 `work -- -1`
-   （PowerShell 会丢掉 `--`；直接调用二进制时用 `--project=./-1`）。
-8. **子命令只在直接运行时生效**（`init`、`complete`、`prepare`、`config`），且必须是第一个位置参数。
+   解析阶段的 `Catalog.Resolve` 仍按索引优先，因此来源里真有同名目录时只提示、
+   不改变行为。按项目名查找用 `work '--' -1`，`work ./-1` 则只查当前目录。
+8. **子命令只在直接运行时生效**（`init`、`complete`、`prepare`、`config`、`workspace`、`project`），且必须是第一个位置参数。
    shell 函数注入 `--__i-am-a-shell-function`，`runSubcommand` 看到标记就直接
    放弃所有子命令。子命令前可以写普通选项（如 `-n`），但 `--project` / `--recent` / `-N`
    无论写在子命令前后都会报错，而不是被丢掉；`work init` / `work complete` /
@@ -707,7 +715,3 @@ go test ./...
   `-Workspace`（含无歧义缩写），其余原生参数（`--recent`、`--no-color`、短选项等）靠透传，
   已经可用。目标是再给所有原生参数提供 pwsh 风格别名（如 `-Recent` / `-NoColor`），
   并与原生参数一一对应；实现时同步模板、测试与 README。
-- **索引同名的提示文案（待改）**：`-N` 与目录同名 / 同前缀时，提示末尾两行
-  「要进入同名目录请写 work ./-1」与「要进入这些目录请写完整名，如 work ./-114514」
-  分别对应「同名」和「同前缀」两种情况，连着读很难看出哪条对应哪个目录。
-  需要重写：按候选逐条给出写法，或明确标注哪些是同名、哪些只是前缀命中。
