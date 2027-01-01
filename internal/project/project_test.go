@@ -33,7 +33,7 @@ func TestResolveWarnsOnIndexNameCollision(t *testing.T) {
 		t.Errorf("-1 = %q, 想要 %q", target, want)
 	}
 	if len(warnings) != 1 || !hasWarning(warnings, "-1") {
-		t.Fatalf("应提示 -1 目录与索引同名：%+v", warnings)
+		t.Fatalf("应提示 -1 目录与序号同名：%+v", warnings)
 	}
 	if details := strings.Join(warnings[0].Details, ""); !strings.Contains(details, "（'--' -1）") || strings.Contains(details, "work ") {
 		t.Errorf("应给出按项目名进入的消歧写法（不带完整命令）：%+v", warnings[0])
@@ -74,8 +74,8 @@ func TestResolveWarnsOnIndexPrefixCollision(t *testing.T) {
 				}
 				return
 			}
-			if len(warnings) != 1 || !hasWarning(warnings, "索引") {
-				t.Fatalf("应提示索引与目录名冲突：%+v", warnings)
+			if len(warnings) != 1 || !hasWarning(warnings, "序号") {
+				t.Fatalf("应提示序号与目录名冲突：%+v", warnings)
 			}
 			details := strings.Join(warnings[0].Details, "\n")
 			for _, name := range c.wantDetails {
@@ -95,13 +95,13 @@ func TestResolveWithoutIndexTreatsDashNumberAsName(t *testing.T) {
 	mkdirs(t, ws, "normal")
 	projects := List(ws)
 
-	// 没有名为 -1 的目录时，ResolveWithoutIndex 不能退化成索引。
+	// 没有名为 -1 的目录时，ResolveWithoutIndex 不能退化成序号。
 	if _, _, err := ResolveWithoutIndex(ws, "-1", projects); err == nil {
-		t.Fatal("-1 没有同名目录时应报目录不存在，而不是按索引跳转")
+		t.Fatal("-1 没有同名目录时应报目录不存在，而不是按序号跳转")
 	}
-	// 同样的输入，普通 Resolve 仍按索引解析。
+	// 同样的输入，普通 Resolve 仍按序号解析。
 	if _, _, err := Resolve(ws, "-1", projects); err != nil {
-		t.Fatalf("-1 在普通 Resolve 中应作为索引：%v", err)
+		t.Fatalf("-1 在普通 Resolve 中应作为序号：%v", err)
 	}
 
 	mkdirs(t, ws, "-1")
@@ -114,7 +114,7 @@ func TestResolveWithoutIndexTreatsDashNumberAsName(t *testing.T) {
 		t.Errorf("应进入 -1，得到 %q", target)
 	}
 	if len(warnings) != 0 {
-		t.Errorf("按名字进入时不应再提示索引冲突：%v", warnings)
+		t.Errorf("按名字进入时不应再提示序号冲突：%v", warnings)
 	}
 }
 
@@ -448,7 +448,7 @@ func TestScanDeduplicatesLinks(t *testing.T) {
 		}
 	}
 	if _, _, err := c.Resolve("-2", "", "", true); err == nil {
-		t.Error("别名不应占用额外索引")
+		t.Error("别名不应占用额外序号")
 	}
 
 	other := t.TempDir()
@@ -590,14 +590,14 @@ func TestCatalogIndexAndLiteralNames(t *testing.T) {
 	}, "")
 	for _, tc := range []struct{ name, path string }{{"-1", standalone}, {"-2", filepath.Join(other, "same")}, {"-3", filepath.Join(main, "same")}} {
 		p, warnings, err := c.Resolve(tc.name, main, "error", true)
-		if err != nil || p.Path != tc.path || (tc.name == "-1") != hasWarning(warnings, "索引") {
-			t.Errorf("索引 %s 应直接选择对应记录：%+v, %v, %v", tc.name, p, warnings, err)
+		if err != nil || p.Path != tc.path || (tc.name == "-1") != hasWarning(warnings, "序号") {
+			t.Errorf("序号 %s 应直接选择对应记录：%+v, %v, %v", tc.name, p, warnings, err)
 		}
 		if tc.name == "-1" && len(warnings) == 1 {
 			details := strings.Join(warnings[0].Details, "\n")
 			for _, syntax := range []string{"（-s main '--' -1）", "（-s other '--' -1）", "（-s standalone '--' -1-alias）"} {
 				if !strings.Contains(details, syntax) {
-					t.Errorf("索引提示缺少 %q：%s", syntax, details)
+					t.Errorf("序号提示缺少 %q：%s", syntax, details)
 				}
 			}
 		}
@@ -607,7 +607,7 @@ func TestCatalogIndexAndLiteralNames(t *testing.T) {
 		index bool
 	}{{"./-1", true}, {"-1", false}} {
 		p, warnings, err := c.Resolve(tc.name, other, "current", tc.index)
-		if err != nil || p.Path != filepath.Join(other, "-1") || hasWarning(warnings, "索引") {
+		if err != nil || p.Path != filepath.Join(other, "-1") || hasWarning(warnings, "序号") {
 			t.Errorf("按名字选择 %+v = %+v, %v, %v", tc, p, warnings, err)
 		}
 	}

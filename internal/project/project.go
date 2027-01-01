@@ -59,7 +59,7 @@ type Sources struct {
 	Standalone map[string]string
 }
 
-// Catalog 是一次扫描的结果。Projects 用于编号，Candidates 保留同一目录的各个入口。
+// Catalog 是一次扫描的结果。Projects 用于分配序号，Candidates 保留同一目录的各个入口。
 type Catalog struct {
 	Root       string // 全局时为主工作区，限定时为所选工作区；没有可用根目录时为空
 	Projects   []Project
@@ -280,7 +280,7 @@ func resolve(workspace, want string, projects []Project, allowIndex bool) (strin
 func (c Catalog) Resolve(want, cwd, policy string, allowIndex bool) (Project, []Warning, error) {
 	if want == "" {
 		if c.scope == "standalone" {
-			return Project{}, nil, fmt.Errorf("独立项目没有共同的根目录，请指定项目名或编号")
+			return Project{}, nil, fmt.Errorf("独立项目没有共同的根目录，请指定项目名或最近项目序号")
 		}
 		if c.Root == "" {
 			return Project{}, nil, fmt.Errorf("未配置或无法访问主工作区，请指定项目或用 -s 选择工作区")
@@ -295,7 +295,7 @@ func (c Catalog) Resolve(want, cwd, policy string, allowIndex bool) (Project, []
 		if m := IndexPattern.FindStringSubmatch(want); m != nil {
 			n, err := strconv.Atoi(m[1])
 			if err != nil || n < 1 || n > len(c.Projects) {
-				return Project{}, nil, fmt.Errorf("项目索引超出范围，有效范围: 1-%d", len(c.Projects))
+				return Project{}, nil, fmt.Errorf("最近项目序号超出范围，有效范围：1-%d", len(c.Projects))
 			}
 			var warnings []Warning
 			if w, ok := c.indexCollisionWarning(want); ok {
@@ -500,7 +500,7 @@ func (c Catalog) indexCollisionWarning(token string) (Warning, bool) {
 		details[i] = fmt.Sprintf("%s：%s（%s）", ScopeLabel(p.Scope), p.Path, arg)
 	}
 	return Warning{
-		Message: fmt.Sprintf("%q 同时是项目索引写法，有同名或同前缀的项目；当前按索引解析", token),
+		Message: fmt.Sprintf("%q 同时是最近项目序号的写法，有同名或同前缀的项目；当前按序号解析", token),
 		Details: details,
 	}, true
 }

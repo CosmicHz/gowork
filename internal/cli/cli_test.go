@@ -417,7 +417,7 @@ func TestParseRejectsProjectWithTargetFlag(t *testing.T) {
 	}{
 		{"项目名之后 --recent", []string{"my-app", "--recent", "2"}, "项目名 my-app 和 --recent"},
 		{"项目名之后 --project", []string{"my-app", "--project", "other"}, "项目名 my-app 和 --project"},
-		{"项目名之后 -1", []string{"my-app", "-1"}, "项目名 my-app 和 索引 -1"},
+		{"项目名之后 -1", []string{"my-app", "-1"}, "项目名 my-app 和 序号 -1"},
 		{"项目名之前 --recent", []string{"--recent", "2", "my-app"}, "项目名 my-app 和 --recent"},
 		{"项目名之前 --project", []string{"--project", "other", "my-app"}, "项目名 my-app 和 --project"},
 	}
@@ -504,8 +504,8 @@ func TestParseIndexShorthand(t *testing.T) {
 	// 两个索引短选项同时出现应报错。
 	if _, err := parseForTest(t, []string{"-1", "-2"}, config.DefaultConfig()); err == nil {
 		t.Fatal("-1 与 -2 同时出现应报错")
-	} else if !strings.Contains(err.Error(), "索引 -1") || !strings.Contains(err.Error(), "索引 -2") {
-		t.Errorf("错误信息应说明用了哪两个索引：%v", err)
+	} else if !strings.Contains(err.Error(), "序号 -1") || !strings.Contains(err.Error(), "序号 -2") {
+		t.Errorf("错误信息应说明用了哪两个序号：%v", err)
 	}
 }
 
@@ -524,7 +524,7 @@ func TestCheckIndexArgs(t *testing.T) {
 		{"双横线两位数", []string{"--12"}, "请写 --recent 12"},
 		{"双横线零", []string{"--0"}, "从 1 开始"},
 		{"赋值报错", []string{"-1=5"}, "不接受取值"},
-		{"组合里的赋值报错", []string{"-n1=5"}, "索引 -1 不接受取值"},
+		{"组合里的赋值报错", []string{"-n1=5"}, "序号 -1 不接受取值"},
 		{"-- 之后不检查", []string{"--", "-12"}, ""},
 		{"选项的值不检查", []string{"-p", "-12"}, ""},
 		{"组合选项的值不检查", []string{"-ni", "-12"}, ""},
@@ -551,7 +551,7 @@ func TestCheckIndexArgs(t *testing.T) {
 
 func TestMaxIndexShorthand(t *testing.T) {
 	if maxIndexShorthand < 1 || maxIndexShorthand > 9 {
-		t.Fatalf("maxIndexShorthand = %d，必须在 1..9 之间：索引从 1 开始，且 pflag 的 shorthand 只能是单个字符",
+		t.Fatalf("maxIndexShorthand = %d，必须在 1..9 之间：序号从 1 开始，且 pflag 的 shorthand 只能是单个字符",
 			maxIndexShorthand)
 	}
 }

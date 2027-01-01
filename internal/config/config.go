@@ -284,7 +284,7 @@ func (c Config) ResolveWorkspace(flagValue string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return "", fmt.Errorf(`未配置工作区，任选一种方式：
+	return "", fmt.Errorf(`未配置主工作区，任选一种方式：
   · 环境变量：%s
   · 配置文件：%s
       workspace = '<工作区路径>'

@@ -27,11 +27,11 @@ func template(shell string) (string, bool) {
 // 由用户在 shell 配置里 eval / source 这段输出。
 func Init(args []string, out io.Writer) error {
 	if len(args) != 1 {
-		return fmt.Errorf("用法: gowork init <shell>\n可用选项: powershell、zsh（含补全）、sh（bash / POSIX，zsh 也可用）、fish")
+		return fmt.Errorf("用法: gowork init <shell>\n支持: powershell、zsh（含补全）、sh（bash / POSIX，zsh 也可用）、fish")
 	}
 	s, ok := template(args[0])
 	if !ok {
-		return fmt.Errorf("不支持的 shell：%s\n可用选项: powershell、zsh（含补全）、sh（bash / POSIX，zsh 也可用）、fish", args[0])
+		return fmt.Errorf("不支持的 shell：%s\n支持: powershell、zsh（含补全）、sh（bash / POSIX，zsh 也可用）、fish", args[0])
 	}
 	fmt.Fprint(out, s)
 	return nil
@@ -95,7 +95,7 @@ _gowork() {
         esac
     done
 
-    # 裸索引不能交给 _arguments；别名不应占用额外的编号。
+    # 裸 -1…-9 不能交给 _arguments；别名不应占用额外的序号。
     if [[ $words[CURRENT] == -[0-9]* ]]; then
         for i in "${(@f)$(command "${GOWORK_BIN:-gowork}" complete indexes "${filter[@]}" 2>/dev/null)}"; do
             [[ $i == [1-9] ]] && compadd -U -- "-$i"

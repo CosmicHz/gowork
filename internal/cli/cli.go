@@ -61,7 +61,7 @@ func registerFlags(fs *pflag.FlagSet, o *Options, cfg config.Config) {
 	fs.IntVarP(&o.Config.Indent, "indent", "i", cfg.Indent, "左侧缩进空格数")
 	fs.StringVarP(&o.CwdFile, "cwd-file", "c", "", "成功后把目标目录写入该文件，供 shell 函数读取")
 	fs.StringVarP(&o.Workspace, "workspace", "w", "", "本次只使用指定目录作为工作区，不加载登记")
-	fs.StringVarP(&o.Scope, "scope", "s", "", "只查指定范围：主工作区、附加工作区或独立项目")
+	fs.StringVarP(&o.Scope, "scope", "s", "", "只查指定来源：主工作区、附加工作区或独立项目")
 	fs.BoolVarP(&o.Config.NoColor, "no-color", "n", cfg.NoColor, "禁用 ANSI 颜色")
 	fs.BoolVarP(&o.Help, "help", "h", false, "显示帮助并退出")
 	fs.BoolVar(&o.Version, "version", false, "显示版本并退出")
@@ -109,24 +109,24 @@ func checkIndexArgs(fs *pflag.FlagSet, args []string) error {
 		if m := project.LongIndexPattern.FindStringSubmatch(arg); m != nil {
 			n, _ := strconv.Atoi(m[1])
 			if n < 1 {
-				return errors.New("项目索引从 1 开始")
+				return errors.New("最近项目序号从 1 开始")
 			}
 			return fmt.Errorf("%s 可能是笔误：请写 --recent %d", arg, n)
 		}
 		if m := project.IndexValuePattern.FindStringSubmatch(arg); m != nil {
-			return fmt.Errorf("索引 -%s 不接受取值", m[1])
+			return fmt.Errorf("序号 -%s 不接受取值", m[1])
 		}
 		// -n1=5 这类组合里的索引赋值同样不接受。
 		if spelling, names, ok := optionToken(fs, arg); ok &&
 			len(arg) > len(spelling) && arg[len(spelling)] == '=' &&
 			strings.HasPrefix(names[len(names)-1], "index") {
-			return fmt.Errorf("索引 %s 不接受取值", "-"+spelling[len(spelling)-1:])
+			return fmt.Errorf("序号 %s 不接受取值", "-"+spelling[len(spelling)-1:])
 		}
 		if m := project.IndexPattern.FindStringSubmatch(arg); m != nil {
 			n, _ := strconv.Atoi(m[1])
 			switch {
 			case n < 1:
-				return errors.New("项目索引从 1 开始")
+				return errors.New("最近项目序号从 1 开始")
 			case n > maxIndexShorthand:
 				return fmt.Errorf("%s 可能是笔误：短选项只支持 -1 到 -%d，第 %d 个请写 --recent %d",
 					arg, maxIndexShorthand, n, n)
@@ -291,7 +291,7 @@ func projectSelectors(positional string, used map[string]bool, index [maxIndexSh
 		if chosen == 0 {
 			chosen = d
 		}
-		selectors = append(selectors, fmt.Sprintf("索引 -%d", d))
+		selectors = append(selectors, fmt.Sprintf("序号 -%d", d))
 	}
 	return selectors, chosen
 }
@@ -514,7 +514,7 @@ func prepareSubcommand(args []string, con *console.Console) error {
 	return nil
 }
 
-// findSubcommand 返回第一个位置参数的下标，由分发表判断它是不是已知子命令。
+// findSubcommand 返回第一个裸参数的下标，由分发表判断它是不是已知子命令。
 // 跳过选项及其取值，`--` 之后不看；没有候选时返回 -1。
 func findSubcommand(fs *pflag.FlagSet, args []string) int {
 	for i := 0; i < len(args); i++ {
@@ -532,7 +532,7 @@ func findSubcommand(fs *pflag.FlagSet, args []string) int {
 	return -1
 }
 
-// parseOptions 只解析并校验一段选项，位置参数（shell 名、补全项）不参与。
+// parseOptions 只解析并校验一段选项，裸参数（shell 名、补全项）不参与。
 func parseOptions(args []string) (Options, error) {
 	fs := pflag.NewFlagSet("gowork", pflag.ContinueOnError)
 	o := Options{Config: config.DefaultConfig()}
@@ -559,7 +559,7 @@ func validateScope(fs *pflag.FlagSet) error {
 	return nil
 }
 
-// rejectSelectors 拒绝子命令前后的项目选择器；位置参数不参与判断。
+// rejectSelectors 拒绝子命令前后的项目选择器；裸参数不参与判断。
 // position 填 "前" 或 "后"。用于错误提示。
 func rejectSelectors(position string, o Options) error {
 	selectors, _ := projectSelectors("", o.UsedFlags, o.index)

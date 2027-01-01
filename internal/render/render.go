@@ -49,7 +49,7 @@ var quotes = []string{
 // Options 是渲染所需的配置。颜色与终端能力由 console.Console 决定。
 type Options struct {
 	Indent          int
-	Scope           string // 非空时，最近活跃的编号只在该范围内有效
+	Scope           string // 非空时，最近活跃的序号只在该范围内有效
 	ShowSources     bool
 	RecentLimit     int
 	RecentNameWidth int

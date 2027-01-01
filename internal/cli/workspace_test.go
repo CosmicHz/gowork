@@ -88,7 +88,7 @@ func TestWorkAcrossSources(t *testing.T) {
 	checkJump(t, other, "--recent", "2")
 	checkJump(t, company, "-s", "company")
 	if out := checkJump(t, other, "--scope=company", "-1"); !strings.Contains(out, "仅 company") || strings.Contains(out, "editor") {
-		t.Errorf("局部编号不应包含其他区：%s", out)
+		t.Errorf("局部序号不应包含其他区：%s", out)
 	}
 	checkJump(t, filepath.Join(company, "-1"), "-s", "company", "--", "-1")
 	checkJump(t, filepath.Join(company, "tool"), "tool")
@@ -116,7 +116,7 @@ func TestWorkAcrossSources(t *testing.T) {
 		t.Errorf("全局补全应保留别名、合并同名：%q", got)
 	}
 	if got := runManagement(t, "-s", "company", "complete", "indexes"); got != "1\n2\n3\n" {
-		t.Errorf("限定编号 = %q", got)
+		t.Errorf("限定序号 = %q", got)
 	}
 	if got := runManagement(t, "complete", "projects", "-s", "standalone"); got != "editor\nalias\n" {
 		t.Errorf("独立项目补全 = %q", got)
@@ -227,7 +227,7 @@ func TestTemporaryWorkspaceCollisionHints(t *testing.T) {
 	indexWS := t.TempDir()
 	mkdirs(t, indexWS, "-1")
 	if out := checkJump(t, filepath.Join(indexWS, "-1"), "-w", indexWS, "-1"); !strings.Contains(out, "（'--' -1）") || strings.Contains(out, "-s main") || strings.Contains(out, "work -s") {
-		t.Errorf("-w 下索引同名提示不应带 -s 或完整命令：\n%s", out)
+		t.Errorf("-w 下序号同名提示不应带 -s 或完整命令：\n%s", out)
 	}
 }
 

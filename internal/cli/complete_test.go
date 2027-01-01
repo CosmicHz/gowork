@@ -140,7 +140,7 @@ func TestRunSubcommandRejectsUnsupportedScope(t *testing.T) {
 }
 
 // TestRunSubcommand 钉住子命令只在直接运行时生效：shell 标记出现时全部失效；
-// 选项可以写在子命令前面，但只有第一个位置参数是 init / complete 才算。
+// 选项可以写在子命令前面，但只有第一个裸参数是 init / complete 才算。
 func TestRunSubcommand(t *testing.T) {
 	cases := []struct {
 		desc    string

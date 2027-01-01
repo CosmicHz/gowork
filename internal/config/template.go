@@ -30,7 +30,7 @@ func renderTemplate(c Config) []byte {
 	fmt.Fprintf(&b, "# 是否显示「Git」行。\nshow = %s\n\n", formatValue(c.ShowGit))
 
 	b.WriteString("[holiday]\n")
-	fmt.Fprintf(&b, "# 是否显示「节日」行。\nshow = %s\n\n", formatValue(c.ShowHoliday))
+	fmt.Fprintf(&b, "# 是否显示「节日」和「假期」行。\nshow = %s\n\n", formatValue(c.ShowHoliday))
 
 	b.WriteString("[recent]\n")
 	fmt.Fprintf(&b, "# 是否显示「最近活跃」。\nshow = %s\n", formatValue(c.ShowRecent))

@@ -58,7 +58,7 @@ func completeSubcommand(args []string, out io.Writer) error {
 	return nil
 }
 
-// 展示所有别名，但同名项目只补全一次；编号不依赖名称的个数。
+// 展示所有别名，但同名项目只补全一次；序号不依赖名称的个数。
 func writeProjectNames(projects []project.Project, out io.Writer) {
 	seen := make(map[string]bool)
 	for _, p := range projects {

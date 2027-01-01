@@ -26,17 +26,17 @@ func writeHelp(w io.Writer, showSubcommands bool) {
 		{"-1..-9, --recent <N>", "按最近修改排序的第 N 个项目"},
 		{"-i, --indent <N>", "左侧缩进空格数（默认 3，最小 3）"},
 		{"-w, --workspace <DIR>", "本次只使用指定目录作为工作区，不加载登记"},
-		{"-s, --scope <NAME>", "只查指定范围：主工作区、附加工作区或独立项目（与 -w 互斥）"},
+		{"-s, --scope <NAME>", "只查指定来源：主工作区、附加工作区或独立项目（与 -w 互斥）"},
 		{"-n, --no-color", "禁用 ANSI 颜色"},
 		{"-h, --help", "显示帮助并退出"},
 		{"--version", "显示版本并退出"},
 	})
-	fmt.Fprint(w, "\n范围示例：进入主工作区用 work -s main；查独立项目用 work -s standalone <项目>。\n")
+	fmt.Fprint(w, "\n来源示例：进入主工作区用 work -s main；查独立项目用 work -s standalone <项目>。\n")
 	if showSubcommands {
 		fmt.Fprint(w, "\n子命令:\n")
 		writeHelpRows(w, [][2]string{
 			{"init <SHELL>", "输出 shell 集成代码：powershell、zsh、sh、fish"},
-			{"complete <KIND>", "内部子命令。输出项目、来源或编号的自动补全候选，例如 gowork complete projects"},
+			{"complete <KIND>", "内部子命令。输出项目、来源或最近项目序号的自动补全候选，例如 gowork complete projects"},
 			{"prepare", "检查节假日缓存，快过期时提前更新"},
 			{"config <ACTION>", "查看或修改配置，详见 gowork config help"},
 			{"workspace <ACTION>", "管理附加工作区，详见 gowork workspace help"},

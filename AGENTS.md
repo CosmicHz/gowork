@@ -16,7 +16,27 @@
 
 为什么必须有 shell 侧：子进程改不了父进程的工作目录。gowork 把目标目录写进
 `--cwd-file` 指向的临时文件，shell 函数读出来再 `cd` / `Set-Location`。
-二进制单独运行时不会切目录；位置参数只用于子命令，项目通过选项指定。
+二进制单独运行时不会切目录；裸参数只用于子命令，项目通过选项指定。
+
+## 术语表
+
+用户可见文案（错误、提示、帮助、README 与 docs/）里同一概念只用一个名字，改文案时对照这里：
+
+- **主工作区**：`config.toml` 的 `workspace` / `GOWORK_WORKSPACE` 指定的根目录。错误信息不要写成「工作区」。
+- **附加工作区**：`registry.toml` 的 `[workspaces]` 登记。
+- **独立项目**：`registry.toml` 的 `[projects]` 登记，没有共同的根目录。
+- **来源**：以上三类的统称；`-s/--scope` 限定来源。帮助与文案用「来源」，不用「范围」
+  （仅指 `-s` 的概念；与来源无关的「范围」——如序号的取值范围——是普通汉语，不受此限）。
+- **最近项目序号**：`-1`…`-9` 与 `--recent N` 按最近修改排序取第 N 个；与仪表盘「最近活跃」列表同一排序。
+  用户可见文案用完整复合「最近项目序号」或短形式「序号」，不用「索引」「编号」——编号会暗示稳定分配的 ID
+  （工号、编号 001），而这组序号随目录修改动态变化，语义相反。「索引短选项」只作为内部实现用语
+  （指 pflag 注册的 `-1`…`-9` 开关），`complete indexes` 是内部接口名，不改。
+  「序号」不能裸用：短形式只在 `-N` 或具体数字就在同一句时使用（如「序号 -1 不接受取值」）；
+  概念独立出现时用「最近项目序号」——复合词要自带排序依据，「最近项目序号」优于「项目序号」。
+- **裸参数**：不带 `-` 前缀、按出现位置解释的参数（传统 CLI 文档叫「位置参数」）。「位置参数」只在描述
+  PowerShell 的 positional parameter 行为时使用（见 shell 模板与坑 8 的上下文）。
+- 文案里避免行话直译（「幂等」「getopt 风格」「布尔选项」）与自造词（「覆盖期」「可信源」不加解释）；
+  能用行为本身解释的不要发明名词。
 
 ## 一次运行的完整链路
 
@@ -39,7 +59,7 @@
 `runSubcommand` 看到标记就直接放弃所有子命令，所以 `work init` / `work complete` /
 `work prepare` / `work config` 是**项目名**。
 直接运行时选项可以写在子命令前面（如 `gowork -n init sh`），但子命令前后都不能指定项目：
-`--project` / `--recent` / `-N` 会直接报错，不会静默丢掉。子命令必须是第一个位置参数，
+`--project` / `--recent` / `-N` 会直接报错，不会静默丢掉。子命令必须是第一个裸参数，
 所以 `gowork my-app init` 报 `my-app` 是未知子命令，`gowork --project init` 里的 init 只是项目名。
 
 ## 目录结构
@@ -57,6 +77,7 @@ internal/
   clone/               地址识别、仓库名推断与校验、git clone 直连控制台
   shell/               Init（switch）、sh / fish / powershell / zsh 模板（zsh 含补全）
   platform/            ColorEnabled、EnableVT、DiskUsage、TryLockFile（跨平台）
+docs/                   用户文档：手动安装与源码构建、项目匹配与边界情况、节假日、shell 集成
 install.sh / install.ps1   构建并投放二进制，打印 PATH 与 init 提示；不改用户环境
 install_test.sh            安装脚本的配置命令识别、替换与去重测试
 .github/workflows/     ci.yml（三平台测试 + shell 预检）、release.yml（v* 标签发布）
@@ -178,7 +199,7 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
 - `project.List` 保留单工作区兼容行为；`project.Scan` 扫描主工作区、附加工作区和独立项目。
   工作区只读一级目录，跳过 `.` 开头的隐藏项，文件跳过，符号链接与 junction 指向目录时算项目；
   独立项目只登记路径本身，不扫描子目录。
-- `Project` 携带 `Name`、真实 `Path`、`Scope` 和 `Mod`。`Catalog.Projects` 按实际目录去重后用于编号，
+- `Project` 携带 `Name`、真实 `Path`、`Scope` 和 `Mod`。`Catalog.Projects` 按实际目录去重后用于分配序号，
   `Candidates` 保留可搜索别名。同一目录的多个别名只占一个 `-N`，不同目录的同名项目保留。
 - 默认全局按 `ModTime` 倒序；`-N` / `--recent N` 直接取去重后的候选，限定 `--scope` 时只扫描指定范围。
 - `Catalog.Resolve`：完整名 → 前缀（大小写不敏感）→ 唯一命中跳转；同区多前缀命中取名字最短，
@@ -204,8 +225,8 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
   提示按“可能是笔误”给出正确写法；选项的值（`-p -12`、`-ni -12`）不参与判断。
 - `--recent N` 与 `-N`（1–9）等价；`Project` 仍用 `-N` 字符串表示索引，交给
   `Catalog.Resolve` 处理，因此同名/同前缀提示不受影响。
-  `--project`、`--recent`、`-N` 互斥；`--scope` 与 `--workspace` 互斥；`work` 的位置项目名也与这些选择器互斥。
-  直接运行 `gowork` 时，未被分发的位置参数由 `parseWith` 报为未知子命令（退出 2）；`-h` 优先。
+  `--project`、`--recent`、`-N` 互斥；`--scope` 与 `--workspace` 互斥；`work` 的裸项目名也与这些选择器互斥。
+  直接运行 `gowork` 时，未被分发的裸参数由 `parseWith` 报为未知子命令（退出 2）；`-h` 优先。
 - pflag 默认 interspersed：`work my-app -n` 与 `work -n my-app` 等价，不需要额外的
   重排；未知选项会在原位置报错，而不是被吞掉。
 - 短选项：`-p` / `-i` / `-w` / `-s` / `-c` / `-n` / `-h` 与 `-1`…`-9`。布尔项可组合
@@ -216,7 +237,7 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
   不走 `flag.PrintDefaults` / `pflag.FlagUsages`；`-h` / `--help` 置位 `Options.Help`，
   `Main` 把帮助写 stdout 并以 0 退出，所以 `gowork -h | less` 可用。`help` 注册成普通
   bool 选项，避免 `ErrHelp` 经 `fs.Output()` 把 Usage 写到 stderr。`cwd-file` 是内部选项，不列在帮助里。
-  `gowork -h` 列出子命令，`work -h` 则列出位置项目名。`InvokeByShell` 通过 `--` 之前的
+  `gowork -h` 列出子命令，`work -h` 则列出裸项目名。`InvokeByShell` 通过 `--` 之前的
   `--__i-am-a-shell-function` 标记区分两种调用。
 - `--version` 与 `--help` 完全同构，只是打印版本而非帮助：`Options.Version` 置位后
   `parseWith` 提前返回（忽略冲突参数），`Main` 在 `o.Help` 之后加一段对称的 `o.Version`
@@ -225,8 +246,8 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
   子命令之后的 `-h` / `--version` 同属该子命令参数、不被当选项。版本号来自
   `cli.Version`（默认 `dev`），release 构建通过
   `-ldflags "-X gowork/internal/cli.Version=<tag>"` 注入。
-- `work` 只接受一个位置项目名，`--` 之后的位置参数也按项目名处理；多写会列出多写的部分。
-  直接运行 `gowork` 时，`--` 之后的位置参数仍报未知子命令，不会进入项目。
+- `work` 只接受一个裸项目名，`--` 之后的裸参数也按项目名处理；多写会列出多写的部分。
+  直接运行 `gowork` 时，`--` 之后的裸参数仍报未知子命令，不会进入项目。
   项目名是否来自 `--` 用 `fs.ArgsLenAtDash() == 0` 判断（值为 0 说明终止符后面
   紧跟着项目名；`--workspace --` 里的 `--` 是值，pflag 不会记 dash）。
   `Catalog.Resolve` 的 `allowIndex` 为 false 时仍做完整名/前缀匹配，但不把 `-N` 当索引，
@@ -394,7 +415,7 @@ macOS `~/Library/Caches/gowork`、Linux/WSL `~/.cache/gowork`）。
 - fish：存在性用 `command -sq`，外部命令同样 `command` 前缀。
 - zsh：在 `shWorkFunc` 后追加 `_gowork` 补全与 `compdef _gowork work`。候选项目名来自
   `gowork complete projects`（默认扫描全部来源，按去重后的修改时间倒序）；来源来自
-  `gowork complete scopes`，编号来自 `gowork complete indexes`。范围候选的显示名与插入值分开，
+  `gowork complete scopes`，序号来自 `gowork complete indexes`。范围候选的显示名与插入值分开，
   内置范围显示中文，插入原参数。
   补全用 `_arguments` 描述选项；裸 `-N` 在调用 `_arguments` 前单独拦下，否则会被当成
   未知选项，候选只给 `-1`…`-9`（与真实短选项一致）。`compdef` 由 `compinit` 定义，模板用 `(( $+functions[compdef] ))` 守卫，
@@ -510,7 +531,7 @@ go test ./...
   `internal/testnet` 会扫描 `internal/` 与 `cmd/`，新增测试包若没接封锁会直接报错。
   只覆盖走默认 Transport 的请求，`git` 子进程与裸 socket 不在范围内。
 - **在沙箱外跑测试**：沙箱内 `git` 子进程受限，`TestGitInfo` 等会假失败。
-- `internal/cli/cli_test.go` 的 `TestParseRejectsDirectPositionals` 钉住直接调用时的位置参数限制；
+- `internal/cli/cli_test.go` 的 `TestParseRejectsDirectPositionals` 钉住直接调用时的裸参数限制；
   `TestParseDirectProjectSelection` 验证无参和显式选择器。`TestOptionsAfterProjectAreParsed` 钉住 `work` 项目名后的选项：
   项目名之后的 `-n` 必须生效。`TestParseRejectsProjectWithTargetFlag` 钉住
   项目名与 `--project` / `--recent` / `-N` 的冲突；
@@ -635,7 +656,7 @@ go test ./...
    由 `cli.checkIndexArgs` 在解析前拦下，提示改用 `--recent N`。
    解析阶段的 `Catalog.Resolve` 仍按索引优先，因此来源里真有同名目录时只提示、
    不改变行为。按项目名查找用 `work '--' -1`，`work ./-1` 则只查当前目录。
-8. **子命令只在直接运行时生效**（`init`、`complete`、`prepare`、`config`、`workspace`、`project`），且必须是第一个位置参数。
+8. **子命令只在直接运行时生效**（`init`、`complete`、`prepare`、`config`、`workspace`、`project`），且必须是第一个裸参数。
    shell 函数注入 `--__i-am-a-shell-function`，`runSubcommand` 看到标记就直接
    放弃所有子命令。子命令前可以写普通选项（如 `-n`），但 `--project` / `--recent` / `-N`
    无论写在子命令前后都会报错，而不是被丢掉；`work init` / `work complete` /
@@ -676,6 +697,9 @@ go test ./...
 
 ## 改动时的连带点
 
+- 改用户可见文案：对照「术语表」，同一概念只用一个名字。文档按内容分流——安装细则与源码构建 →
+  `docs/install.md`，匹配规则与边界情况 → `docs/matching.md`，节假日细节 → `docs/holiday.md`，
+  shell 集成 → `docs/shell-integration.md`；README 只保留入门与核心参考（功能、安装、配置、用法表）。
 - 加 shell：`internal/shell/shell.go` 的 switch、模板、`shell_test.go` 用例、CI 安装与预检、README 的平台说明。
   同步 `install.sh` 的 `hook_kind_for_shell` / `path_line_for_kind` / `hook_line_for_kind` /
   `prepare_line_for_kind` 与 `install_test.sh` 的用例。
@@ -684,7 +708,7 @@ go test ./...
 - 加平台相关函数：放 `internal/platform` 的 `*_windows.go` / `*_posix.go` / `*_other.go`，用构建标签隔开；
   其余逻辑必须能在任意平台 `go test`。
 - 改节假日接口或字段：同步 `primaryEvents` / `collectEvents` / `holidayCNEvents` /
-  `predictedEvents`、缓存结构并递增版本、相关测试、README。新增来源要同时定义缓存新鲜期。
+  `predictedEvents`、缓存结构并递增版本、相关测试、docs/holiday.md。新增来源要同时定义缓存新鲜期。
   改本地预测规则时同步 `predict.go` 与 `predict_test.go`；
   改农历年表或换算时同步 `lunar.go` 与 `lunar_test.go`；农历年表只覆盖 2025–2100。
   改节气数据时重跑 `solarterm_gen.go` 生成 `solarterm_table.go`（不要手改生成文件），
@@ -699,7 +723,7 @@ go test ./...
 - 改渲染：`internal/render/render_test.go` 覆盖文案与宽度；注意清屏顺序和 tty 门控。
   默认值统一走 `render.DefaultOptions()` + `config.Default*` / `config.Min*`，不要在 render 里复制常量。
 - 改入口或新增子命令：`cmd/gowork/main.go` 只做转发，逻辑落在 `internal/cli`；
-  `runSubcommand` 用 `findSubcommand` 定位第一个位置参数（跳过选项及其取值），再从
+  `runSubcommand` 用 `findSubcommand` 定位第一个裸参数（跳过选项及其取值），再从
   `subcommandHandlers` 查找处理函数。子命令前的普通选项会被解析，项目选择器会报错。shell 函数会注入
   `--__i-am-a-shell-function`；`runSubcommand` 看到标记就忽略所有子命令，
   所以 `work <名字>` 永远到不了子命令——这是刻意的：
@@ -710,12 +734,12 @@ go test ./...
   `exitCodeError` 包装，`Main` 用 `errors.As` 取码。
 - 改 release 产物命名或打包结构：同步 `install.sh` / `install.ps1` 的资产名拼接、解压路径，
   以及 `checksums.txt` 的校验逻辑。
-- 改安装脚本的 PATH / shell 配置行为：同步 README 的「自动修改的位置」、本节说明与配置命令格式。
+- 改安装脚本的 PATH / shell 配置行为：同步 README 的「自动修改的位置」、docs/install.md、本节说明与配置命令格式。
 
 ## 已知限制
 
 - 字符宽度是近似值，emoji + 变体选择符可能差一列（只影响对齐与截断）。
-- 法定排期公布前，只对元旦、端午和春节预测放假安排。
+- 法定排期公布前，只对元旦、端午、清明和春节预测放假安排。
 - 安装脚本默认下载最新 release，只覆盖 linux / darwin / windows 的 amd64 / arm64；
   其他平台或需要最新源码时用 `--from-source` / `-FromSource`，此时需要本机 Go。
 - 一键脚本只自动配置当前 shell（`$SHELL` 对应的 rc / PowerShell 的 `$PROFILE`）；
